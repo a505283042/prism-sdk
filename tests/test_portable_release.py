@@ -191,7 +191,7 @@ class PortableReleaseTests(unittest.TestCase):
             ):
                 self.assertEqual((out / relative).read_bytes(), (source / relative).read_bytes())
             self.assertFalse((out / 'templates/scene-list/dist').exists())
-            self.assertEqual(
+            self.assertCountEqual(
                 [p.name for p in (out / 'targets').glob('*.json')],
                 [board + '.json' for board in boards],
             )

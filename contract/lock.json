@@ -22,7 +22,7 @@
     "include/aster/gfx.h": "69aa5731a349d63852127a35a6b98f9542be8bf6efdad1a8ad0f6f551d795549",
     "include/aster/http.h": "82ed4b5fe6376a63e3cca4e227d4a2fbab2cdf011780e3ea8f4d7e4c2760d5b4",
     "include/aster/icon.h": "f0b618d9ba2b4e2803a79a90482db4ed1127010cbeaaefc2c96ef36c25674751",
-    "include/aster/img.h": "3d806c7d1511429d2f2702a7fdbebc2a32ec1383b29fc0bf656f2e974f5ea434",
+    "include/aster/img.h": "8395dc874c8465e69fab6802ee48fa26804b44dadd64bde8b14fe27bb5c6a3f4",
     "include/aster/imu.h": "40ca455d12ea705559204cdfba732f242005ab36f12f9583a45a1dc9ca375c1f",
     "include/aster/input.h": "732531912e3296cee2adab134f4579a5b293732d04ca81a077c03bb1271057f7",
     "include/aster/kv.h": "b3be1a979044d53f25920e5a62b8990281e81888ef0e5e354302bfb68935f2ba",

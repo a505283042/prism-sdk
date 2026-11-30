@@ -37,11 +37,7 @@
 
 #include "aster_gfx.h"
 
-#ifndef ASTER_LIBC_H
-void *memcpy(void *dst, const void *src, unsigned long n);
-void *memset(void *s, int c, unsigned long n);
-unsigned long strlen(const char *s);
-#endif
+#include "aster_libc.h"
 
 /* The baked faces, in the order build_cpfont.py emits them. line_h is advY
  * (one baseline step); asc is the ascent, i.e. the first baseline of a block,
