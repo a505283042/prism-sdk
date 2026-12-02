@@ -92,3 +92,6 @@ All five cases must pass for the suite status to become PASS. An absent device l
 \`\`\`
 
 Keep the entire run directory together as the acceptance evidence bundle. Record the firmware Git commit, SDK Git commit, board revision, SD card details and test operator alongside the run when archiving results.
+## CI-generated package artifact
+
+Every successful Standalone SDK workflow also runs the prepare stage for the FAKE POD NANO PRO ESP32-S31 profile and uploads an artifact named `astr-hardware-acceptance-packages`. It contains the five offline-verified `.ast` packages, `acceptance.json`, the initial report and build logs. Download it from the workflow run's Artifacts section. CI does not have the physical board, so the artifact's install/start/readback fields remain `NOT_RUN` until the serial deploy stage is executed on the device.
