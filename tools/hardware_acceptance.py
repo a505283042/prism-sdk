@@ -32,7 +32,7 @@ CASES = (
 )
 HARDWARE = "fakepod-s31"
 TARGET = "riscv"
-ASSET_REL = "assets/payload.bin"
+ASSET_REL = "payload.bin"
 
 APP_SOURCE = r'''#include <aster/aster.h>
 
@@ -103,19 +103,20 @@ int aster_app_init(void)
     decimal(total, bytes);
     hex32(hash, digest);
     char result[64] = "HA_RESULT bytes=";
-    uint32_t p = 16;
+    uint32_t p = sizeof("HA_RESULT bytes=") - 1;
     for (uint32_t i = 0; bytes[i] && p < sizeof(result) - 1; ++i) result[p++] = bytes[i];
     const char middle[] = " fnv1a=";
     for (uint32_t i = 0; i < sizeof(middle) - 1; ++i) result[p++] = middle[i];
     for (uint32_t i = 0; i < 8; ++i) result[p++] = digest[i];
     result[p] = 0;
     log_text(result);
+    log_text("\n");
     return ASTER_OK;
 }
 
 void aster_app_event(const aster_event_t *event)
 {
-    (void)event;
+    if (event->type == ASTER_EVENT_FRAME) aster_app_exit(0);
 }
 '''
 
@@ -258,8 +259,13 @@ def deploy(args) -> int:
     if not metadata_path.is_file():
         raise ValueError(f"Missing {metadata_path}; run prepare first")
     metadata = load_json(metadata_path)
-    for case in metadata["cases"]:
+    selected = [c for c in metadata["cases"] if not args.case or c["label"] == args.case]
+    if not selected:
+        raise ValueError("No matching case")
+    for case in selected:
         package = run_dir / case["package"]
+        if hashlib.sha256(package.read_bytes()).hexdigest() != case["package_sha256"]:
+            raise ValueError(f"Package hash mismatch: {package}")
         command = [
             sys.executable, str(ROOT / "tools" / "deploy.py"),
             str(package), "--target", metadata["target"],
@@ -387,6 +393,7 @@ def main(argv=None) -> int:
     d.add_argument("--run-dir", type=Path, required=True)
     d.add_argument("--port", required=True, help="serial package-transfer port")
     d.add_argument("--console", required=True, help="serial shell/console port")
+    d.add_argument("--case", choices=[label for label, _ in CASES], help="run only one case")
     d.add_argument("--pubkey", type=Path)
     d.add_argument("--psram-free-before", type=int, help="optional free PSRAM snapshot in bytes")
     d.add_argument("--psram-free-after", type=int, help="optional free PSRAM snapshot in bytes")
