@@ -103,7 +103,7 @@ int aster_app_init(void)
     decimal(total, bytes);
     hex32(hash, digest);
     char result[64] = "HA_RESULT bytes=";
-    uint32_t p = 15;
+    uint32_t p = 16;
     for (uint32_t i = 0; bytes[i] && p < sizeof(result) - 1; ++i) result[p++] = bytes[i];
     const char middle[] = " fnv1a=";
     for (uint32_t i = 0; i < sizeof(middle) - 1; ++i) result[p++] = middle[i];
