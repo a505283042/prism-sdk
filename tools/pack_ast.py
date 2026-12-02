@@ -78,7 +78,8 @@ def build_mjr1(files: list[tuple[str, bytes]]) -> bytes:
     blob = bytes(hdr + table + strtab + pad + payloads)
     if len(blob) > ASSETS_MAX:
         print(f"warning: assets blob {len(blob)} bytes > {ASSETS_MAX} "
-              "(device still installs; PSRAM load is capped at 64KB)",
+              "(device still installs; installation requires sufficient "
+              "available PSRAM)",
               file=sys.stderr)
     return blob
 
