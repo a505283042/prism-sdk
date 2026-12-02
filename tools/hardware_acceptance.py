@@ -147,7 +147,7 @@ def app_toml(app_id: str) -> str:
 id = "{app_id}"
 name = "ASTR Hardware Acceptance"
 version = "1.0.0"
-aot = false
+aot = true
 optimize = "Os"
 stack = 16384
 initial_memory = 262144
@@ -189,13 +189,18 @@ def prepare(args) -> int:
         env["ASTER_WORKSPACE"] = str(run_dir / "workspace")
         command = [
             sys.executable, str(ROOT / "tools" / "build.py"),
-            "--target", TARGET, "--hardware", HARDWARE, "--no-aot", str(project),
+            "--target", TARGET, "--hardware", HARDWARE, "--aot", str(project),
         ]
         result = subprocess.run(command, cwd=ROOT, env=env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (run_dir / f"build-{label}.log").write_text(result.stdout, encoding="utf-8")
         if result.returncode:
             raise RuntimeError(f"Build failed for {label}; see build-{label}.log\n{result.stdout[-4000:]}")
+        if not re.search(r"(?m)^\s*aot:\s+[1-9][0-9]*\s+bytes\s*$", result.stdout):
+            raise RuntimeError(
+                f"Build for {label} did not produce a non-empty AOT image; "
+                f"see build-{label}.log\n{result.stdout[-4000:]}"
+            )
 
         package = run_dir / "workspace" / "dist" / TARGET / HARDWARE / f"{app_id}.ast"
         if not package.is_file():
