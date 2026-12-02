@@ -24,7 +24,7 @@ class AssetPackaging(unittest.TestCase):
             package = root / "large-assets.ast"
 
             manifest.write_text(json.dumps({"id": "test.large-assets"}), encoding="utf-8")
-            wasm.write_bytes(b"\\x00asm\\x01\\x00\\x00\\x00")
+            wasm.write_bytes(b"\x00asm\x01\x00\x00\x00")
             asset.write_bytes(payload)
 
             stderr = io.StringIO()
@@ -55,7 +55,8 @@ class AssetPackaging(unittest.TestCase):
             self.assertEqual(count, 1)
 
             path_off, data_off, data_len = struct.unpack_from("<III", blob, 16)
-            self.assertEqual(blob[path_off:blob.index(b"\\x00", path_off)].decode(), "assets/large.bin")
+            path_end = blob.index(b"\x00", path_off)
+            self.assertEqual(blob[path_off:path_end].decode(), "assets/large.bin")
             self.assertEqual(data_len, len(payload))
             self.assertEqual(blob[data_off:data_off + data_len], payload)
 
