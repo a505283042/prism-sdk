@@ -17,6 +17,18 @@ jobs:
           python tools/aster.py init "$RUNNER_TEMP/aster-game" --template swipe-game --id test.cli.game
           python tools/aster.py build "$RUNNER_TEMP/aster-game"
           python tools/aster.py verify "$RUNNER_TEMP/aster-game/dist/xtensa/test.cli.game.ast"
+      - name: Prepare ASTR hardware acceptance packages
+        run: python tools/hardware_acceptance.py prepare --out artifacts/hardware-acceptance-ci
+      - name: Upload ASTR hardware acceptance evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: astr-hardware-acceptance-packages
+          path: |
+            artifacts/hardware-acceptance-ci/acceptance.json
+            artifacts/hardware-acceptance-ci/ACCEPTANCE-REPORT.md
+            artifacts/hardware-acceptance-ci/packages/*.ast
+            artifacts/hardware-acceptance-ci/build-*.log
+          if-no-files-found: error
       - name: Publish CPU-targeted example packages
         uses: actions/upload-artifact@v4
         with:
