@@ -40,6 +40,11 @@ class HardwareAcceptance(unittest.TestCase):
             self.assertEqual(sha1, hashlib.sha256(data).hexdigest())
             self.assertEqual(fnv1, fnv2)
 
+    def test_generated_app_requests_aot(self):
+        manifest = ha.app_toml("aster.ha.64kb")
+        self.assertIn("aot = true", manifest)
+        self.assertNotIn("aot = false", manifest)
+
     def test_report_does_not_claim_unrun_hardware_as_pass(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
