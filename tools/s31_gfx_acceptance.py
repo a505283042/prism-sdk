@@ -62,8 +62,8 @@ def parse_kv(line: str) -> dict[str, str]:
 
 
 def parse_device_output(output: str) -> dict:
-    begin_match = re.search(r"(?m)^\s*S31_GFX_ACCEPTANCE_BEGIN\s+(.+)$", output)
-    done_match = re.search(r"(?m)^\s*S31_GFX_ACCEPTANCE_DONE\s+(.+)$", output)
+    begin_match = re.search(r"(?m)^.*?S31_GFX_ACCEPTANCE_BEGIN\s+(.+)$", output)
+    done_match = re.search(r"(?m)^.*?S31_GFX_ACCEPTANCE_DONE\s+(.+)$", output)
     begin = parse_kv(begin_match.group(1)) if begin_match else {}
     done = parse_kv(done_match.group(1)) if done_match else {}
     install = bool(re.search(r"(?m)^\s*installed OK\s*$", output))
