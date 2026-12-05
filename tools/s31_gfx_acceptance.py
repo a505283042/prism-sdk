@@ -97,13 +97,21 @@ def parse_device_output(output: str) -> dict:
 def write_report(run_dir: Path, metadata: dict) -> None:
     device = metadata.get("device", {})
     memory = metadata.get("memory", {})
+    memory_fields = [
+        "psram_free_before", "psram_free_after",
+        "psram_largest_before", "psram_largest_after",
+        "internal_free_before", "internal_free_after",
+        "internal_largest_before", "internal_largest_after",
+    ]
+    memory_complete = all(isinstance(memory.get(key), int) for key in memory_fields)
     checks = {
         "build": metadata.get("build_status") == "PASS",
+        "deploy": device.get("deploy_status") == "PASS",
         "install": device.get("install_status") == "PASS",
         "start": device.get("start_status") == "PASS",
         "surface": device.get("surface_status") == "PASS",
         "frame": device.get("frame_status") == "PASS",
-        "memory": memory.get("review") == "PASS",
+        "memory": memory_complete and memory.get("review") == "PASS",
         "visual": metadata.get("visual_result") == "PASS",
     }
     overall = "PASS" if all(checks.values()) else "NOT YET ACCEPTED"
