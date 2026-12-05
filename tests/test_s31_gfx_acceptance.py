@@ -62,6 +62,34 @@ class S31GfxAcceptance(unittest.TestCase):
             self.assertIn("NOT YET ACCEPTED", report)
             self.assertIn("PENDING/FAIL", report)
 
+    def test_report_requires_all_heap_snapshots_even_if_operator_selects_pass(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            metadata = {
+                "created_utc": "2026-12-05T00:00:00+00:00",
+                "build_status": "PASS",
+                "package_sha256": "test",
+                "device": {
+                    "deploy_status": "PASS",
+                    "install_status": "PASS",
+                    "start_status": "PASS",
+                    "surface_status": "PASS",
+                    "frame_status": "PASS",
+                    "begin": {},
+                    "done": {},
+                },
+                "memory": {
+                    "psram_free_before": 12000000,
+                    "psram_free_after": 11900000,
+                    "review": "PASS",
+                },
+                "visual_result": "PASS",
+            }
+            ha.write_report(root, metadata)
+            report = (root / "ACCEPTANCE-REPORT.md").read_text(encoding="utf-8")
+            self.assertIn("NOT YET ACCEPTED", report)
+            self.assertIn("| memory | PENDING/FAIL |", report)
+
     def test_report_includes_recorded_memory_deltas_but_requires_operator_verdict(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
