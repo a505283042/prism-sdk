@@ -1,0 +1,19 @@
+[app]
+id = "aster.s31.gfx.acceptance"
+name = "S31 GFX Acceptance"
+description = "S31 Surface and 1000-cycle Frame transaction acceptance test"
+version = "0.1.0"
+abi = "4.5.0"
+abi_min = "4.0"
+aot = true
+optimize = "Os"
+stack = 16384
+initial_memory = 262144
+max_memory = 4194304
+heap = 2097152
+requires = ["display"]
+supported_boards = ["fakepod-s31"]
+sources = ["src/main.c"]
+
+[sdk]
+target = "riscv"
