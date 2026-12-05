@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""Prepare, deploy and report the FakePod S31 GFX acceptance APP.
+
+Examples:
+  python tools/s31_gfx_acceptance.py prepare --out artifacts/s31-gfx-acceptance/run-01
+  python tools/s31_gfx_acceptance.py deploy --run-dir artifacts/s31-gfx-acceptance/run-01 --port COM8 --console COM8
+  python tools/s31_gfx_acceptance.py report --run-dir artifacts/s31-gfx-acceptance/run-01 \
+      --psram-free-before 12000000 --psram-free-after 11900000 \
+      --psram-largest-before 9000000 --psram-largest-after 8900000 \
+      --internal-free-before 180000 --internal-free-after 178000 \
+      --internal-largest-before 100000 --internal-largest-after 98000 \
+      --memory-result PASS --visual-result PASS
+
+prepare proves only host-side build/package creation. deploy captures actual serial
+installation and APP output. Memory and visual results require operator evidence.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_ID = "aster.s31.gfx.acceptance"
+APP_DIR = ROOT / "apps" / "s31-gfx-acceptance"
+HARDWARE = "fakepod-s31"
+TARGET = "riscv"
+PACKAGE_NAME = APP_ID + ".ast"
+EXPECTED = {
+    "board": HARDWARE,
+    "width": 460,
+    "height": 460,
+    "flags": 0,
+    "ptr_nonnull": 1,
+    "cycles": 1000,
+    "commits": 500,
+    "cancels": 500,
+    "errors": 0,
+}
+
+
+def utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def load_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_json(path: Path, value: dict) -> None:
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def parse_kv(line: str) -> dict[str, str]:
+    return dict(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)", line))
+
+
+def parse_device_output(output: str) -> dict:
+    begin_match = re.search(r"(?m)^\s*S31_GFX_ACCEPTANCE_BEGIN\s+(.+)$", output)
+    done_match = re.search(r"(?m)^\s*S31_GFX_ACCEPTANCE_DONE\s+(.+)$", output)
+    begin = parse_kv(begin_match.group(1)) if begin_match else {}
+    done = parse_kv(done_match.group(1)) if done_match else {}
+    install = bool(re.search(r"(?m)^\s*installed OK\s*$", output))
+    start = bool(re.search(r"(?m)^\s*started\s+" + re.escape(APP_ID) + r"\s*$", output))
+    failed = "S31_GFX_ACCEPTANCE_FAIL" in output
+
+    surface_ok = all(str(begin.get(key, "")) == str(value) for key, value in {
+        "board": EXPECTED["board"],
+        "width": EXPECTED["width"],
+        "height": EXPECTED["height"],
+        "flags": EXPECTED["flags"],
+        "ptr_nonnull": EXPECTED["ptr_nonnull"],
+    }.items())
+    frame_ok = all(str(done.get(key, "")) == str(value) for key, value in {
+        "cycles": EXPECTED["cycles"],
+        "commits": EXPECTED["commits"],
+        "cancels": EXPECTED["cancels"],
+        "errors": EXPECTED["errors"],
+    }.items())
+    return {
+        "install_status": "PASS" if install else "FAIL",
+        "start_status": "PASS" if start else "FAIL",
+        "surface_status": "PASS" if surface_ok and not failed else "FAIL",
+        "frame_status": "PASS" if frame_ok and not failed else "FAIL",
+        "begin": begin,
+        "done": done,
+        "failure_marker_seen": failed,
+    }
+
+
+def write_report(run_dir: Path, metadata: dict) -> None:
+    device = metadata.get("device", {})
+    memory = metadata.get("memory", {})
+    checks = {
+        "build": metadata.get("build_status") == "PASS",
+        "install": device.get("install_status") == "PASS",
+        "start": device.get("start_status") == "PASS",
+        "surface": device.get("surface_status") == "PASS",
+        "frame": device.get("frame_status") == "PASS",
+        "memory": memory.get("review") == "PASS",
+        "visual": metadata.get("visual_result") == "PASS",
+    }
+    overall = "PASS" if all(checks.values()) else "NOT YET ACCEPTED"
+    rows = "\n".join(
+        f"| {name} | {'PASS' if passed else 'PENDING/FAIL'} |"
+        for name, passed in checks.items()
+    )
+    memory_rows = []
+    for key in ("psram_free", "psram_largest", "internal_free", "internal_largest"):
+        before = memory.get(key + "_before")
+        after = memory.get(key + "_after")
+        delta = after - before if isinstance(before, int) and isinstance(after, int) else None
+        memory_rows.append(
+            f"| {key} | {before if before is not None else 'NOT_RECORDED'} | "
+            f"{after if after is not None else 'NOT_RECORDED'} | "
+            f"{delta if delta is not None else '—'} |"
+        )
+    report = f"""# FakePod S31 GFX Acceptance Report
+
+- **Overall:** {overall}
+- **Created (UTC):** {metadata.get('created_utc', '—')}
+- **Tested (UTC):** {metadata.get('tested_utc', 'NOT_RUN')}
+- **Hardware:** {HARDWARE}
+- **Target:** {TARGET}
+- **APP:** {APP_ID}
+- **Package SHA-256:** {metadata.get('package_sha256', '—')}
+
+## Acceptance checks
+
+| Check | Result |
+|---|---|
+{rows}
+
+## Device output
+
+- Install: {device.get('install_status', 'NOT_RUN')}
+- Start: {device.get('start_status', 'NOT_RUN')}
+- Surface: {device.get('surface_status', 'NOT_RUN')}
+- Frame transactions: {device.get('frame_status', 'NOT_RUN')}
+- Surface BEGIN fields: {json.dumps(device.get('begin', {}), ensure_ascii=False)}
+- Frame DONE fields: {json.dumps(device.get('done', {}), ensure_ascii=False)}
+- Failure marker: {device.get('failure_marker_seen', 'NOT_RUN')}
+
+## Memory snapshots (bytes)
+
+| Metric | Before | After | Delta |
+|---|---:|---:|---:|
+{chr(10).join(memory_rows)}
+
+- Memory review: {memory.get('review', 'PENDING')}
+- Visual review: {metadata.get('visual_result', 'PENDING')}
+
+## Evidence
+
+- build.log: SDK build and AOT output.
+- device.log: serial installation and APP execution output.
+- acceptance.json: machine-readable package hashes, device checks and operator-entered memory/visual verdicts.
+- Run aster ui mem before and after the APP. Compare current free bytes and largest blocks; historical *_min values are lifetime low-water marks and are not expected to recover.
+- The report remains NOT YET ACCEPTED until the operator records both memory and visual review as PASS.
+"""
+    (run_dir / "ACCEPTANCE-REPORT.md").write_text(report, encoding="utf-8")
+
+
+def prepare(args) -> int:
+    run_dir = args.out.resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    packages = run_dir / "packages"
+    packages.mkdir(exist_ok=True)
+    workspace = run_dir / "workspace"
+    env = dict(os.environ)
+    env["ASTER_WORKSPACE"] = str(workspace)
+    command = [
+        sys.executable, str(ROOT / "tools" / "build.py"),
+        "--target", TARGET, "--hardware", HARDWARE, "--aot", str(APP_DIR),
+    ]
+    result = subprocess.run(command, cwd=ROOT, env=env, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    (run_dir / "build.log").write_text(result.stdout, encoding="utf-8")
+    if result.returncode:
+        raise RuntimeError("S31 GFX APP build failed; see build.log\n" + result.stdout[-4000:])
+    if not re.search(r"(?m)^\s*aot:\s+[1-9][0-9]*\s+bytes\s*$", result.stdout):
+        raise RuntimeError("Build did not produce a non-empty AOT image; see build.log")
+    package = workspace / "dist" / TARGET / HARDWARE / PACKAGE_NAME
+    if not package.is_file():
+        raise RuntimeError("Expected package missing: " + str(package))
+    copied = packages / PACKAGE_NAME
+    copied.write_bytes(package.read_bytes())
+    metadata = {
+        "schema": 1,
+        "suite": "FakePod S31 GFX Acceptance",
+        "created_utc": utc_now(),
+        "hardware": HARDWARE,
+        "target": TARGET,
+        "app_id": APP_ID,
+        "package": str(Path("packages") / PACKAGE_NAME),
+        "package_bytes": copied.stat().st_size,
+        "package_sha256": hashlib.sha256(copied.read_bytes()).hexdigest(),
+        "build_status": "PASS",
+        "device": {
+            "install_status": "NOT_RUN",
+            "start_status": "NOT_RUN",
+            "surface_status": "NOT_RUN",
+            "frame_status": "NOT_RUN",
+        },
+        "memory": {"review": "PENDING"},
+        "visual_result": "PENDING",
+    }
+    save_json(run_dir / "acceptance.json", metadata)
+    write_report(run_dir, metadata)
+    print("Prepared and hashed " + str(copied))
+    print("No physical installation or device test has been performed.")
+    return 0
+
+
+def deploy(args) -> int:
+    run_dir = args.run_dir.resolve()
+    metadata_path = run_dir / "acceptance.json"
+    if not metadata_path.is_file():
+        raise ValueError("Missing acceptance.json; run prepare first")
+    metadata = load_json(metadata_path)
+    package = run_dir / metadata["package"]
+    if hashlib.sha256(package.read_bytes()).hexdigest() != metadata["package_sha256"]:
+        raise ValueError("Package SHA-256 mismatch")
+    command = [
+        sys.executable, str(ROOT / "tools" / "deploy.py"),
+        str(package), "--target", TARGET,
+        "--port", args.port, "--console", args.console, "--run",
+    ]
+    if args.pubkey:
+        command += ["--pubkey", str(args.pubkey.resolve())]
+    result = subprocess.run(command, cwd=ROOT, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    output = result.stdout
+    (run_dir / "device.log").write_text(output, encoding="utf-8")
+    metadata["tested_utc"] = utc_now()
+    metadata["port"] = args.port
+    metadata["console"] = args.console
+    metadata["deploy_exit_code"] = result.returncode
+    metadata["device"] = parse_device_output(output)
+    metadata["device"]["deploy_status"] = "PASS" if result.returncode == 0 else "FAIL"
+    save_json(metadata_path, metadata)
+    write_report(run_dir, metadata)
+    print((run_dir / "ACCEPTANCE-REPORT.md").read_text(encoding="utf-8"))
+    return 0 if result.returncode == 0 and metadata["device"]["frame_status"] == "PASS" else 2
+
+
+def report(args) -> int:
+    run_dir = args.run_dir.resolve()
+    metadata_path = run_dir / "acceptance.json"
+    if not metadata_path.is_file():
+        raise ValueError("Missing acceptance.json")
+    metadata = load_json(metadata_path)
+    memory = metadata.setdefault("memory", {})
+    for name in ("psram_free", "psram_largest", "internal_free", "internal_largest"):
+        before = getattr(args, name + "_before")
+        after = getattr(args, name + "_after")
+        if before is not None:
+            memory[name + "_before"] = before
+        if after is not None:
+            memory[name + "_after"] = after
+    if args.memory_result:
+        memory["review"] = args.memory_result
+    if args.visual_result:
+        metadata["visual_result"] = args.visual_result
+    save_json(metadata_path, metadata)
+    write_report(run_dir, metadata)
+    print((run_dir / "ACCEPTANCE-REPORT.md").read_text(encoding="utf-8"))
+    return 0
+
+
+def add_evidence_arguments(parser) -> None:
+    for metric in ("psram-free", "psram-largest", "internal-free", "internal-largest"):
+        key = metric.replace("-", "_")
+        parser.add_argument("--" + metric + "-before", type=int)
+        parser.add_argument("--" + metric + "-after", type=int)
+    parser.add_argument("--memory-result", choices=("PASS", "FAIL", "PENDING"))
+    parser.add_argument("--visual-result", choices=("PASS", "FAIL", "PENDING"))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    p = commands.add_parser("prepare", help="build and hash the S31 RISC-V AOT APP")
+    p.add_argument("--out", type=Path, required=True)
+    p.set_defaults(func=prepare)
+    d = commands.add_parser("deploy", help="install and run the APP on a physical S31")
+    d.add_argument("--run-dir", type=Path, required=True)
+    d.add_argument("--port", required=True)
+    d.add_argument("--console", required=True)
+    d.add_argument("--pubkey", type=Path)
+    d.set_defaults(func=deploy)
+    r = commands.add_parser("report", help="record heap snapshots and visual inspection")
+    r.add_argument("--run-dir", type=Path, required=True)
+    add_evidence_arguments(r)
+    r.set_defaults(func=report)
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))
