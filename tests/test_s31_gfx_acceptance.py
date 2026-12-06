@@ -17,7 +17,8 @@ class S31GfxAcceptance(unittest.TestCase):
         return "\n".join([
             "installed OK",
             "started aster.s31.gfx.acceptance",
-            "I S31_GFX_ACCEPTANCE_BUDGET pixels=211600 guest_surface=423200 frame_staging=423200 app_ring=6144 app_arena=131072 firmware_command_copy=6144 firmware_arena_copy=131072 firmware_copy_peak=137216 logical_payload_peak=1120832 result=PASS",
+            "I S31_GFX_ACCEPTANCE_BUDGET pixels=211600 guest_surface=423200 frame_staging=423200 app_ring=6144 app_arena=131072",
+            "I S31_GFX_ACCEPTANCE_COPY command_copy=6144 arena_copy=131072 copy_peak=137216 logical_peak=1120832 result=PASS",
             "I S31_GFX_ACCEPTANCE_MAX_BATCH commands=256 arena=131072 firmware_copy_peak=137216 result=PASS",
             "I S31_GFX_ACCEPTANCE_BEGIN board=fakepod-s31 soc=esp32s31 width=460 height=460 flags=0 ptr_nonnull=1 pitch=920 format=2 cycles=1000",
             "I S31_GFX_ACCEPTANCE_PROGRESS cycles=100 commits=50 cancels=50 cancel_verified=50",
@@ -45,6 +46,23 @@ class S31GfxAcceptance(unittest.TestCase):
         )
         result = ha.parse_device_output(output)
         self.assertEqual(result["frame_status"], "FAIL")
+
+    def test_device_log_handles_concatenated_serial_records(self):
+        output = self.success_log().replace(
+            "\\nI S31_GFX_ACCEPTANCE_", "I S31_GFX_ACCEPTANCE_"
+        ).replace(
+            "cycles=1000\\nI S31_GFX_ACCEPTANCE_PROGRESS",
+            "cycles=1000I S31_GFX_ACCEPTANCE_PROGRESS",
+        ).replace(
+            "elapsed_ms=22000", "elapsed_ms=22000S31_GFX_ACCEPTANCE_STOP"
+        )
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["surface_status"], "PASS")
+        self.assertEqual(result["frame_status"], "PASS")
+        self.assertEqual(result["max_batch_status"], "PASS")
+        self.assertEqual(result["budget_status"], "PASS")
+        self.assertEqual(result["copy_status"], "PASS")
+        self.assertEqual(result["done"]["elapsed_ms"], "22000")
 
     def test_device_log_requires_all_cancel_verifications(self):
         output = self.success_log().replace("cancel_verified=500 errors=0", "cancel_verified=499 errors=0")
