@@ -292,6 +292,11 @@ def deploy(args) -> int:
         sys.executable, str(ROOT / "tools" / "deploy.py"),
         str(package), "--target", TARGET,
         "--port", args.port, "--console", args.console, "--run",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_BEGIN",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_BUDGET",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_MAX_BATCH",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_DONE",
+        "--wait-timeout", str(args.wait_timeout),
     ]
     if args.pubkey:
         command += ["--pubkey", str(args.pubkey.resolve())]
@@ -361,6 +366,8 @@ def main(argv=None) -> int:
     d.add_argument("--port", required=True)
     d.add_argument("--console", required=True)
     d.add_argument("--pubkey", type=Path)
+    d.add_argument("--wait-timeout", type=float, default=90.0,
+                   help="seconds to wait for the APP's terminal acceptance marker")
     d.set_defaults(func=deploy)
     r = commands.add_parser("report", help="record heap snapshots and visual inspection")
     r.add_argument("--run-dir", type=Path, required=True)
