@@ -13,7 +13,8 @@ from target_checks import validate_device
 from verify_ast import check
 
 
-def shell_command(port, command, timeout=45, connection=None):
+def shell_command(port, command, timeout=45, connection=None,
+                  wait_for=None, wait_timeout=45):
     from aster_send import open_serial
     with (nullcontext(connection) if connection is not None else
           open_serial(port, timeout=0.2, write_timeout=5)) as connection:
@@ -30,6 +31,40 @@ def shell_command(port, command, timeout=45, connection=None):
                 reply = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", output.decode(errors="replace"))
                 echo = reply.find(command)
                 if echo >= 0 and "aster:~$" in reply[echo + len(command):]:
+                    markers = tuple(wait_for or ())
+                    if not markers or all(marker in reply for marker in markers):
+                        return reply
+                    if re.search(r"(?m)^\s*start failed:\s*-?\d+", reply):
+                        return reply
+
+                    # The app-start command acknowledges immediately while the
+                    # APP continues asynchronously. Keep the same console open
+                    # until its terminal marker arrives or capture times out.
+                    # Never reissue the start command after shell acknowledgement.
+                    capture_deadline = time.monotonic() + max(0.0, wait_timeout)
+                    while time.monotonic() < capture_deadline:
+                        chunk = connection.read(4096)
+                        if chunk:
+                            output.extend(chunk)
+                            reply = re.sub(
+                                r"\x1b\[[0-9;]*[A-Za-z]", "",
+                                output.decode(errors="replace"),
+                            )
+                            if all(marker in reply for marker in markers):
+                                return reply
+                            if re.search(r"(?m)^\s*start failed:\s*-?\d+", reply):
+                                return reply
+                    # A synchronous start failure is already final; do not wait
+                    # for acceptance markers that this APP cannot emit.
+                    if re.search(r"(?m)^\s*start failed:\s*-?\d+", reply):
+                        return reply
+                    missing = [marker for marker in markers if marker not in reply]
+                    if missing:
+                        print(
+                            "WARNING: timed out waiting for device marker(s): "
+                            + ", ".join(missing),
+                            file=sys.stderr,
+                        )
                     return reply
             time.sleep(1)
     raise RuntimeError("device shell timed out waiting for command echo: " + command)
@@ -60,6 +95,10 @@ def main(argv=None):
     parser.add_argument("--console")
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--pubkey", type=Path)
+    parser.add_argument("--wait-for-marker", action="append", default=[])
+    parser.add_argument("--wait-timeout", type=float, default=45.0)
+    parser.add_argument("--clear-log", action="store_true",
+                        help="clear the device log ring immediately before starting the APP")
     args = parser.parse_args(argv)
     target = aster_board.get(args.target)
     manifest = check(args.package, args.pubkey, args.target)
@@ -83,7 +122,15 @@ def main(argv=None):
         if not re.search(r"(?m)^\s*installed OK\s*$", response):
             raise RuntimeError(installation_error(response))
         if args.run:
-            response = shell_command(console, "aster app start " + manifest["id"], connection=connection)
+            if args.clear_log:
+                response = shell_command(console, "aster log clear", connection=connection)
+                if not re.search(r"(?m)^\s*cleared\s*$", response):
+                    raise RuntimeError("device did not confirm log ring clear")
+            response = shell_command(
+                console, "aster app start " + manifest["id"],
+                connection=connection, wait_for=args.wait_for_marker,
+                wait_timeout=args.wait_timeout,
+            )
             print(response)
             # Recoverable driver diagnostics may contain "Error" even when the
             # shell confirms startup. Require the command result, not log wording.

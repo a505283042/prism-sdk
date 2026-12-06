@@ -41,7 +41,19 @@ EXPECTED = {
     "cycles": 1000,
     "commits": 500,
     "cancels": 500,
+    "cancel_verified": 500,
     "errors": 0,
+    "max_batch_commands": 256,
+    "max_batch_arena": 131072,
+    "firmware_copy_peak": 137216,
+    "pixels": 211600,
+    "guest_surface": 423200,
+    "frame_staging": 423200,
+    "app_ring": 6144,
+    "app_arena": 131072,
+    "firmware_command_copy": 6144,
+    "firmware_arena_copy": 131072,
+    "logical_payload_peak": 1120832,
 }
 
 
@@ -58,17 +70,47 @@ def save_json(path: Path, value: dict) -> None:
 
 
 def parse_kv(line: str) -> dict[str, str]:
-    return dict(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)", line))
+    # Serial/log-ring records may be concatenated without a newline. Numeric
+    # values stop before a trailing log-level byte; text values stop before
+    # the next acceptance marker or a trailing log-level byte.
+    pattern = (
+        r"([A-Za-z_][A-Za-z0-9_]*)="
+        r"(-?\d+|[A-Za-z][A-Za-z0-9_.-]*?)"
+        r"(?=\s|S31_GFX_ACCEPTANCE_[A-Z_]+|[DIWEF](?=\s)|$)"
+    )
+    return dict(re.findall(pattern, line))
+
+
+def marker_fields(output: str, marker: str, required: tuple[str, ...] = ()) -> dict[str, str]:
+    # deploy.py prints a timeout warning containing the names of missing
+    # markers. Accept only occurrences followed by this record's own fields.
+    for match in re.finditer(re.escape(marker) + r"\s+", output):
+        tail = output[match.end():]
+        next_marker = re.search(r"S31_GFX_ACCEPTANCE_[A-Z_]+", tail)
+        payload = tail[:next_marker.start()] if next_marker else tail
+        fields = parse_kv(payload)
+        if all(key in fields for key in required):
+            return fields
+    return {}
 
 
 def parse_device_output(output: str) -> dict:
-    begin_match = re.search(r"(?m)^.*?S31_GFX_ACCEPTANCE_BEGIN\s+(.+)$", output)
-    done_match = re.search(r"(?m)^.*?S31_GFX_ACCEPTANCE_DONE\s+(.+)$", output)
-    begin = parse_kv(begin_match.group(1)) if begin_match else {}
-    done = parse_kv(done_match.group(1)) if done_match else {}
+    begin = marker_fields(output, "S31_GFX_ACCEPTANCE_BEGIN",
+                          ("board", "width", "height", "flags", "ptr_nonnull"))
+    done = marker_fields(output, "S31_GFX_ACCEPTANCE_DONE",
+                         ("cycles", "commits", "cancels", "cancel_verified", "errors"))
+    max_batch = marker_fields(output, "S31_GFX_ACCEPTANCE_MAX_BATCH",
+                              ("commands", "arena", "firmware_copy_peak", "result"))
+    budget = marker_fields(output, "S31_GFX_ACCEPTANCE_BUDGET",
+                           ("pixels", "guest_surface", "frame_staging", "app_ring", "app_arena"))
+    copy = marker_fields(output, "S31_GFX_ACCEPTANCE_COPY",
+                         ("command_copy", "arena_copy", "copy_peak", "logical_peak", "result"))
     install = bool(re.search(r"(?m)^\s*installed OK\s*$", output))
     start = bool(re.search(r"(?m)^\s*started\s+" + re.escape(APP_ID) + r"\s*$", output))
-    failed = "S31_GFX_ACCEPTANCE_FAIL" in output
+    failure = marker_fields(output, "S31_GFX_ACCEPTANCE_FAIL", ("stage",))
+    failed = bool(failure)
+    start_error_match = re.search(r"(?m)^\s*start failed:\s*([^\r\n]+)", output)
+    start_error = start_error_match.group(1).strip() if start_error_match else ""
 
     surface_ok = all(str(begin.get(key, "")) == str(value) for key, value in {
         "board": EXPECTED["board"],
@@ -81,15 +123,44 @@ def parse_device_output(output: str) -> dict:
         "cycles": EXPECTED["cycles"],
         "commits": EXPECTED["commits"],
         "cancels": EXPECTED["cancels"],
+        "cancel_verified": EXPECTED["cancel_verified"],
         "errors": EXPECTED["errors"],
+    }.items())
+    max_batch_ok = all(str(max_batch.get(key, "")) == str(value) for key, value in {
+        "commands": EXPECTED["max_batch_commands"],
+        "arena": EXPECTED["max_batch_arena"],
+        "firmware_copy_peak": EXPECTED["firmware_copy_peak"],
+        "result": "PASS",
+    }.items())
+    budget_ok = all(str(budget.get(key, "")) == str(value) for key, value in {
+        "pixels": EXPECTED["pixels"],
+        "guest_surface": EXPECTED["guest_surface"],
+        "frame_staging": EXPECTED["frame_staging"],
+        "app_ring": EXPECTED["app_ring"],
+        "app_arena": EXPECTED["app_arena"],
+    }.items())
+    copy_ok = all(str(copy.get(key, "")) == str(value) for key, value in {
+        "command_copy": EXPECTED["firmware_command_copy"],
+        "arena_copy": EXPECTED["firmware_arena_copy"],
+        "copy_peak": EXPECTED["firmware_copy_peak"],
+        "logical_peak": EXPECTED["logical_payload_peak"],
+        "result": "PASS",
     }.items())
     return {
         "install_status": "PASS" if install else "FAIL",
         "start_status": "PASS" if start else "FAIL",
         "surface_status": "PASS" if surface_ok and not failed else "FAIL",
         "frame_status": "PASS" if frame_ok and not failed else "FAIL",
+        "max_batch_status": "PASS" if max_batch_ok and not failed else "FAIL",
+        "budget_status": "PASS" if budget_ok and not failed else "FAIL",
+        "copy_status": "PASS" if copy_ok and not failed else "FAIL",
+        "start_error": start_error,
+        "failure": failure,
         "begin": begin,
         "done": done,
+        "max_batch": max_batch,
+        "budget": budget,
+        "copy": copy,
         "failure_marker_seen": failed,
     }
 
@@ -111,6 +182,9 @@ def write_report(run_dir: Path, metadata: dict) -> None:
         "start": device.get("start_status") == "PASS",
         "surface": device.get("surface_status") == "PASS",
         "frame": device.get("frame_status") == "PASS",
+        "max_batch": device.get("max_batch_status") == "PASS",
+        "budget": device.get("budget_status") == "PASS",
+        "copy": device.get("copy_status") == "PASS",
         "memory": memory_complete and memory.get("review") == "PASS",
         "visual": metadata.get("visual_result") == "PASS",
     }
@@ -149,11 +223,26 @@ def write_report(run_dir: Path, metadata: dict) -> None:
 
 - Install: {device.get('install_status', 'NOT_RUN')}
 - Start: {device.get('start_status', 'NOT_RUN')}
+- Start error: {device.get('start_error') or '—'}
 - Surface: {device.get('surface_status', 'NOT_RUN')}
 - Frame transactions: {device.get('frame_status', 'NOT_RUN')}
+- Maximum GFX batch: {device.get('max_batch_status', 'NOT_RUN')}
+- Memory budget contract: {device.get('budget_status', 'NOT_RUN')}
+- Firmware copy budget: {device.get('copy_status', 'NOT_RUN')}
 - Surface BEGIN fields: {json.dumps(device.get('begin', {}), ensure_ascii=False)}
 - Frame DONE fields: {json.dumps(device.get('done', {}), ensure_ascii=False)}
+- Maximum batch fields: {json.dumps(device.get('max_batch', {}), ensure_ascii=False)}
+- Memory budget fields: {json.dumps(device.get('budget', {}), ensure_ascii=False)}
+- Firmware copy fields: {json.dumps(device.get('copy', {}), ensure_ascii=False)}
 - Failure marker: {device.get('failure_marker_seen', 'NOT_RUN')}
+
+## Logical GFX payload budget
+
+The budget fields above describe known payload sizes, not measured heap free-space deltas.
+`logical_payload_peak` sums the Guest RGB565 surface, private Frame staging, APP command
+ring and arena, and the simultaneous firmware command/arena copies. It excludes WAMR
+reserved linear-memory capacity, allocator metadata/alignment, runtime stacks, DMA buffers,
+the optional LCD capture snapshot, and unrelated UI/audio allocations.
 
 ## Memory snapshots (bytes)
 
@@ -238,7 +327,13 @@ def deploy(args) -> int:
     command = [
         sys.executable, str(ROOT / "tools" / "deploy.py"),
         str(package), "--target", TARGET,
-        "--port", args.port, "--console", args.console, "--run",
+        "--port", args.port, "--console", args.console, "--run", "--clear-log",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_BEGIN",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_BUDGET",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_COPY",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_MAX_BATCH",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_DONE",
+        "--wait-timeout", str(args.wait_timeout),
     ]
     if args.pubkey:
         command += ["--pubkey", str(args.pubkey.resolve())]
@@ -255,7 +350,13 @@ def deploy(args) -> int:
     save_json(metadata_path, metadata)
     write_report(run_dir, metadata)
     print((run_dir / "ACCEPTANCE-REPORT.md").read_text(encoding="utf-8"))
-    return 0 if result.returncode == 0 and metadata["device"]["frame_status"] == "PASS" else 2
+    required_device_checks = (
+        "install_status", "start_status", "surface_status",
+        "frame_status", "max_batch_status", "budget_status", "copy_status",
+    )
+    return 0 if result.returncode == 0 and all(
+        metadata["device"].get(key) == "PASS" for key in required_device_checks
+    ) else 2
 
 
 def report(args) -> int:
@@ -302,6 +403,8 @@ def main(argv=None) -> int:
     d.add_argument("--port", required=True)
     d.add_argument("--console", required=True)
     d.add_argument("--pubkey", type=Path)
+    d.add_argument("--wait-timeout", type=float, default=90.0,
+                   help="seconds to wait for the APP's terminal acceptance marker")
     d.set_defaults(func=deploy)
     r = commands.add_parser("report", help="record heap snapshots and visual inspection")
     r.add_argument("--run-dir", type=Path, required=True)
