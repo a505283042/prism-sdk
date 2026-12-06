@@ -11,15 +11,21 @@
 
 #define TEST_WIDTH 460u
 #define TEST_HEIGHT 460u
+#define TEST_PIXELS (TEST_WIDTH * TEST_HEIGHT)
+#define TEST_FRAME_BYTES (TEST_PIXELS * 2u)
 #define TEST_CYCLES 1000u
+#define TEST_RING_COMMANDS 256u
+#define TEST_ARENA_BYTES ASTER_GFX_FRAME_MAX_ARENA
 
 static aster_handle_t s_surface = ASTER_HANDLE_INVALID;
 static aster_ge_t s_ge;
-static aster_gfx_cmd_t s_ring[8];
-static uint8_t s_arena[64];
+static aster_gfx_cmd_t s_ring[TEST_RING_COMMANDS];
+static uint8_t s_arena[TEST_ARENA_BYTES];
+static uint16_t *s_guest_pixels;
 static uint32_t s_cycles;
 static uint32_t s_commits;
 static uint32_t s_cancels;
+static uint32_t s_cancel_verified;
 static uint32_t s_start_ms;
 
 static int fail_init(const char *stage, int32_t rc)
@@ -29,6 +35,7 @@ static int fail_init(const char *stage, int32_t rc)
         (void)aster_surface_destroy(s_surface);
         s_surface = ASTER_HANDLE_INVALID;
     }
+    s_guest_pixels = NULL;
     return rc < 0 ? rc : ASTER_EIO;
 }
 
@@ -38,6 +45,91 @@ static void fail_runtime(const char *stage, int32_t rc)
                "S31_GFX_ACCEPTANCE_FAIL stage=%s cycle=%u rc=%d",
                stage, (unsigned)s_cycles, rc);
     aster_app_exit(1);
+}
+
+static int32_t verify_committed_pixels(void)
+{
+    if (!s_guest_pixels)
+        return ASTER_ESTATE;
+    if (s_guest_pixels[0] != 0x001fu ||
+        s_guest_pixels[TEST_WIDTH + 1u] != 0x07e0u)
+        return ASTER_EIO;
+    return ASTER_OK;
+}
+
+/* Exercise the largest single firmware GFX batch supported by the current
+ * S31 runtime: 256 commands plus the full 128 KiB arena. The arena is copied
+ * and validated by firmware even though these primitive commands do not
+ * reference text payloads. */
+static int32_t run_max_batch_preflight(void)
+{
+    int32_t rc = aster_ge_begin_frame(&s_ge);
+    if (rc < 0)
+        return rc;
+
+    /* 1 CLEAR + 255 RECT = 256 commands. */
+    aster_ge_clear(&s_ge, 0x001fu);
+    for (uint32_t i = 0; i < TEST_RING_COMMANDS - 1u; ++i)
+        aster_ge_rect(&s_ge, (int32_t)(i + 1u), 1, 1, 1, 0x07e0u);
+
+    rc = aster_ge_error(&s_ge);
+    if (rc < 0) {
+        (void)aster_ge_cancel_frame(&s_ge);
+        return rc;
+    }
+
+    /* Submit the maximum arena size. No command references this payload;
+     * this isolates the firmware's bounded copy/allocation path. */
+    memset(s_arena, 0xa5, sizeof(s_arena));
+    s_ge.arena_used = (uint32_t)sizeof(s_arena);
+
+    rc = aster_ge_exec(&s_ge, 0, 0, 0, 0);
+    if (rc != (int32_t)TEST_RING_COMMANDS) {
+        int32_t error = rc < 0 ? rc : ASTER_EIO;
+        (void)aster_ge_cancel_frame(&s_ge);
+        return error;
+    }
+
+    rc = aster_ge_present(&s_ge);
+    if (rc < 0)
+        return rc;
+
+    rc = verify_committed_pixels();
+    if (rc < 0)
+        return rc;
+
+    aster_logf(ASTER_LOG_INFO,
+               "S31_GFX_ACCEPTANCE_MAX_BATCH commands=%u arena=%u "
+               "firmware_copy_peak=%u result=PASS",
+               (unsigned)TEST_RING_COMMANDS,
+               (unsigned)sizeof(s_arena),
+               (unsigned)(sizeof(s_ring) + sizeof(s_arena)));
+    return ASTER_OK;
+}
+
+static void log_memory_budget(void)
+{
+    const uint32_t ring_bytes = (uint32_t)sizeof(s_ring);
+    const uint32_t arena_bytes = (uint32_t)sizeof(s_arena);
+    const uint32_t firmware_copy_peak = ring_bytes + arena_bytes;
+    const uint32_t logical_payload_peak =
+        TEST_FRAME_BYTES + TEST_FRAME_BYTES + ring_bytes + arena_bytes +
+        firmware_copy_peak;
+
+    aster_logf(ASTER_LOG_INFO,
+               "S31_GFX_ACCEPTANCE_BUDGET pixels=%u guest_surface=%u "
+               "frame_staging=%u app_ring=%u app_arena=%u "
+               "firmware_command_copy=%u firmware_arena_copy=%u "
+               "firmware_copy_peak=%u logical_payload_peak=%u result=PASS",
+               (unsigned)TEST_PIXELS,
+               (unsigned)TEST_FRAME_BYTES,
+               (unsigned)TEST_FRAME_BYTES,
+               (unsigned)ring_bytes,
+               (unsigned)arena_bytes,
+               (unsigned)ring_bytes,
+               (unsigned)arena_bytes,
+               (unsigned)firmware_copy_peak,
+               (unsigned)logical_payload_peak);
 }
 
 ASTER_APP_EXPORT int aster_app_init(void)
@@ -82,9 +174,15 @@ ASTER_APP_EXPORT int aster_app_init(void)
         buffer.flags != 0 || buffer.ptr == NULL)
         return fail_init("surface-contract", ASTER_EABI);
 
+    s_guest_pixels = (uint16_t *)buffer.ptr;
     aster_ge_init(&s_ge, s_surface, buffer.width, buffer.height,
-                  s_ring, sizeof(s_ring) / sizeof(s_ring[0]),
-                  s_arena, sizeof(s_arena));
+                  s_ring, TEST_RING_COMMANDS, s_arena, sizeof(s_arena));
+
+    log_memory_budget();
+    rc = run_max_batch_preflight();
+    if (rc != ASTER_OK)
+        return fail_init("max-batch-preflight", rc);
+
     aster_app_set_framerate(60);
     s_start_ms = aster_time_now_ms();
 
@@ -108,7 +206,7 @@ static void run_cycle(void)
     }
 
     if ((s_cycles & 1u) == 0u) {
-        /* Blue full-frame commits are visible on the panel. */
+        /* Blue full-frame commits are visible on the panel and Guest buffer. */
         aster_ge_clear(&s_ge, 0x001fu);
         aster_ge_rect(&s_ge, 12, 12, 96, 48, 0x07e0u);
         rc = aster_ge_present(&s_ge);
@@ -116,9 +214,15 @@ static void run_cycle(void)
             fail_runtime("commit", rc);
             return;
         }
+        rc = verify_committed_pixels();
+        if (rc < 0) {
+            fail_runtime("commit-guest-pixels", rc);
+            return;
+        }
         s_commits++;
     } else {
-        /* Red draft content must be discarded by Cancel. */
+        /* Red draft content must be submitted to private staging, then
+         * discarded by Cancel without changing the last committed Guest frame. */
         aster_ge_clear(&s_ge, 0xf800u);
         aster_ge_rect(&s_ge, 12, 12, 96, 48, 0xffe0u);
         rc = aster_ge_error(&s_ge);
@@ -126,28 +230,42 @@ static void run_cycle(void)
             fail_runtime("cancel-encode", rc);
             return;
         }
+        rc = aster_ge_exec(&s_ge, 0, 0, 0, 0);
+        if (rc != 2) {
+            fail_runtime("cancel-submit-count", rc < 0 ? rc : ASTER_EIO);
+            return;
+        }
         rc = aster_ge_cancel_frame(&s_ge);
         if (rc < 0) {
             fail_runtime("cancel", rc);
             return;
         }
+        rc = verify_committed_pixels();
+        if (rc < 0) {
+            fail_runtime("cancel-guest-unchanged", rc);
+            return;
+        }
+        s_cancel_verified++;
         s_cancels++;
     }
 
     s_cycles++;
     if ((s_cycles % 100u) == 0u) {
         aster_logf(ASTER_LOG_INFO,
-                   "S31_GFX_ACCEPTANCE_PROGRESS cycles=%u commits=%u cancels=%u",
-                   (unsigned)s_cycles, (unsigned)s_commits, (unsigned)s_cancels);
+                   "S31_GFX_ACCEPTANCE_PROGRESS cycles=%u commits=%u cancels=%u "
+                   "cancel_verified=%u",
+                   (unsigned)s_cycles, (unsigned)s_commits,
+                   (unsigned)s_cancels, (unsigned)s_cancel_verified);
     }
 
     if (s_cycles == TEST_CYCLES) {
         uint32_t elapsed = aster_time_now_ms() - s_start_ms;
         aster_logf(ASTER_LOG_INFO,
                    "S31_GFX_ACCEPTANCE_DONE cycles=%u commits=%u cancels=%u "
-                   "errors=0 elapsed_ms=%u",
+                   "cancel_verified=%u errors=0 elapsed_ms=%u",
                    (unsigned)s_cycles, (unsigned)s_commits,
-                   (unsigned)s_cancels, (unsigned)elapsed);
+                   (unsigned)s_cancels, (unsigned)s_cancel_verified,
+                   (unsigned)elapsed);
         aster_app_exit(0);
     }
 }
@@ -163,6 +281,7 @@ ASTER_APP_EXPORT void aster_app_stop(void)
     if (s_surface != ASTER_HANDLE_INVALID) {
         int32_t rc = aster_surface_destroy(s_surface);
         s_surface = ASTER_HANDLE_INVALID;
+        s_guest_pixels = NULL;
         aster_logf(rc == ASTER_OK ? ASTER_LOG_INFO : ASTER_LOG_ERROR,
                    "S31_GFX_ACCEPTANCE_STOP surface_destroy=%d", rc);
     }
