@@ -3,6 +3,7 @@
 
 Examples:
   py -3.13 tools/s31_surface_acceptance.py prepare --out artifacts/s31-surface-acceptance/run-01
+  py -3.13 tools/s31_surface_acceptance.py prepare --out artifacts/s31-surface-acceptance/run-01 --package path/to/aster.s31.surface.acceptance.ast
   py -3.13 tools/s31_surface_acceptance.py deploy --run-dir artifacts/s31-surface-acceptance/run-01 --port COM3 --console COM3
   py -3.13 tools/s31_surface_acceptance.py report --run-dir artifacts/s31-surface-acceptance/run-01 --memory-result PASS
 
@@ -215,6 +216,7 @@ def write_report(run_dir: Path, metadata: dict) -> None:
 - **Target:** {TARGET}
 - **APP:** {APP_ID}
 - **Package SHA-256:** {metadata.get('package_sha256', '—')}
+- **Package source:** {metadata.get('package_source', '—')}
 
 ## Acceptance checks
 
@@ -269,27 +271,50 @@ def prepare(args) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     packages = run_dir / "packages"
     packages.mkdir(exist_ok=True)
-    workspace = run_dir / "workspace"
-    env = dict(os.environ)
-    env["ASTER_WORKSPACE"] = str(workspace)
-    command = [
-        sys.executable, str(ROOT / "tools" / "build.py"),
-        "--target", TARGET, "--hardware", HARDWARE, "--aot", str(APP_DIR),
-    ]
-    result = subprocess.run(
-        command, cwd=ROOT, env=env, text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    )
-    (run_dir / "build.log").write_text(result.stdout, encoding="utf-8")
-    if result.returncode:
-        raise RuntimeError("S31 Surface APP build failed; see build.log\n" + result.stdout[-4000:])
-    if not re.search(r"(?m)^\s*aot:\s+[1-9][0-9]*\s+bytes\s*$", result.stdout):
-        raise RuntimeError("Build did not produce a non-empty AOT image; see build.log")
-    package = workspace / "dist" / TARGET / HARDWARE / PACKAGE_NAME
-    if not package.is_file():
-        raise RuntimeError("Expected package missing: " + str(package))
     copied = packages / PACKAGE_NAME
-    copied.write_bytes(package.read_bytes())
+    if args.package is not None:
+        package = args.package.resolve()
+        if not package.is_file():
+            raise RuntimeError("Prebuilt AOT package missing: " + str(package))
+        if package.name.lower() != PACKAGE_NAME.lower():
+            raise RuntimeError(
+                "Expected " + PACKAGE_NAME + ", received " + package.name
+            )
+        if package.stat().st_size == 0:
+            raise RuntimeError("Prebuilt AOT package is empty")
+        copied.write_bytes(package.read_bytes())
+        build_output = (
+            "Imported prebuilt RISC-V AOT package from " + str(package) + "\n"
+            "Package bytes: " + str(copied.stat().st_size) + "\n"
+            "Local wamrc build intentionally skipped.\n"
+        )
+        build_method = "prebuilt-aot-package"
+    else:
+        workspace = run_dir / "workspace"
+        env = dict(os.environ)
+        env["ASTER_WORKSPACE"] = str(workspace)
+        command = [
+            sys.executable, str(ROOT / "tools" / "build.py"),
+            "--target", TARGET, "--hardware", HARDWARE, "--aot", str(APP_DIR),
+        ]
+        result = subprocess.run(
+            command, cwd=ROOT, env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        build_output = result.stdout
+        if result.returncode:
+            (run_dir / "build.log").write_text(build_output, encoding="utf-8")
+            raise RuntimeError("S31 Surface APP build failed; see build.log\n" + build_output[-4000:])
+        if not re.search(r"(?m)^\s*aot:\s+[1-9][0-9]*\s+bytes\s*$", build_output):
+            (run_dir / "build.log").write_text(build_output, encoding="utf-8")
+            raise RuntimeError("Build did not produce a non-empty AOT image; see build.log")
+        package = workspace / "dist" / TARGET / HARDWARE / PACKAGE_NAME
+        if not package.is_file():
+            (run_dir / "build.log").write_text(build_output, encoding="utf-8")
+            raise RuntimeError("Expected package missing: " + str(package))
+        copied.write_bytes(package.read_bytes())
+        build_method = "local-wamrc-build"
+    (run_dir / "build.log").write_text(build_output, encoding="utf-8")
     metadata = {
         "schema": 1,
         "suite": "FakePod S31 Surface Lifecycle Acceptance",
@@ -301,6 +326,7 @@ def prepare(args) -> int:
         "package_bytes": copied.stat().st_size,
         "package_sha256": hashlib.sha256(copied.read_bytes()).hexdigest(),
         "build_status": "PASS",
+        "package_source": build_method,
         "device": {
             "deploy_status": "NOT_RUN",
             "install_status": "NOT_RUN",
@@ -408,6 +434,7 @@ def main(argv=None) -> int:
 
     p = commands.add_parser("prepare", help="build and hash the S31 RISC-V AOT APP")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--package", type=Path, help="import a prebuilt CI RISC-V AOT package and skip local wamrc")
     p.set_defaults(func=prepare)
 
     d = commands.add_parser("deploy", help="capture heap snapshots, install and run on a physical S31")
