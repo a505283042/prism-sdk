@@ -33,6 +33,7 @@ class S31GfxAcceptance(unittest.TestCase):
         self.assertEqual(result["frame_status"], "PASS")
         self.assertEqual(result["max_batch_status"], "PASS")
         self.assertEqual(result["budget_status"], "PASS")
+        self.assertEqual(result["copy_status"], "PASS")
 
     def test_device_log_rejects_wrong_surface_flags_and_pointer(self):
         output = self.success_log().replace("flags=0 ptr_nonnull=1", "flags=1 ptr_nonnull=0")
