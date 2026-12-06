@@ -17,9 +17,11 @@ class S31GfxAcceptance(unittest.TestCase):
         return "\n".join([
             "installed OK",
             "started aster.s31.gfx.acceptance",
+            "I S31_GFX_ACCEPTANCE_BUDGET pixels=211600 guest_surface=423200 frame_staging=423200 app_ring=6144 app_arena=131072 firmware_command_copy=6144 firmware_arena_copy=131072 firmware_copy_peak=137216 logical_payload_peak=1120832 result=PASS",
+            "I S31_GFX_ACCEPTANCE_MAX_BATCH commands=256 arena=131072 firmware_copy_peak=137216 result=PASS",
             "I S31_GFX_ACCEPTANCE_BEGIN board=fakepod-s31 soc=esp32s31 width=460 height=460 flags=0 ptr_nonnull=1 pitch=920 format=2 cycles=1000",
-            "I S31_GFX_ACCEPTANCE_PROGRESS cycles=100 commits=50 cancels=50",
-            "I S31_GFX_ACCEPTANCE_DONE cycles=1000 commits=500 cancels=500 errors=0 elapsed_ms=22000",
+            "I S31_GFX_ACCEPTANCE_PROGRESS cycles=100 commits=50 cancels=50 cancel_verified=50",
+            "I S31_GFX_ACCEPTANCE_DONE cycles=1000 commits=500 cancels=500 cancel_verified=500 errors=0 elapsed_ms=22000",
         ])
 
     def test_device_log_requires_install_start_surface_and_all_frame_cycles(self):
@@ -28,6 +30,8 @@ class S31GfxAcceptance(unittest.TestCase):
         self.assertEqual(result["start_status"], "PASS")
         self.assertEqual(result["surface_status"], "PASS")
         self.assertEqual(result["frame_status"], "PASS")
+        self.assertEqual(result["max_batch_status"], "PASS")
+        self.assertEqual(result["budget_status"], "PASS")
 
     def test_device_log_rejects_wrong_surface_flags_and_pointer(self):
         output = self.success_log().replace("flags=0 ptr_nonnull=1", "flags=1 ptr_nonnull=0")
@@ -35,9 +39,24 @@ class S31GfxAcceptance(unittest.TestCase):
         self.assertEqual(result["surface_status"], "FAIL")
 
     def test_device_log_does_not_pass_incomplete_frame_run(self):
-        output = self.success_log().replace("cycles=1000 commits=500 cancels=500 errors=0", "cycles=900 commits=450 cancels=450 errors=0")
+        output = self.success_log().replace(
+            "cycles=1000 commits=500 cancels=500 cancel_verified=500 errors=0",
+            "cycles=900 commits=450 cancels=450 cancel_verified=450 errors=0",
+        )
         result = ha.parse_device_output(output)
         self.assertEqual(result["frame_status"], "FAIL")
+
+    def test_device_log_requires_all_cancel_verifications(self):
+        output = self.success_log().replace("cancel_verified=500 errors=0", "cancel_verified=499 errors=0")
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["frame_status"], "FAIL")
+
+    def test_device_log_requires_maximum_batch_and_exact_memory_budget(self):
+        output = self.success_log().replace("arena=131072 firmware_copy_peak=137216 result=PASS",
+                                            "arena=131071 firmware_copy_peak=137216 result=PASS")
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["max_batch_status"], "FAIL")
+        self.assertEqual(result["budget_status"], "PASS")
 
     def test_report_never_marks_unrun_memory_or_visual_checks_as_pass(self):
         with tempfile.TemporaryDirectory() as folder:
