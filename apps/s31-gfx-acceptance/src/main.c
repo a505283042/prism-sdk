@@ -116,16 +116,19 @@ static void log_memory_budget(void)
         TEST_FRAME_BYTES + TEST_FRAME_BYTES + ring_bytes + arena_bytes +
         firmware_copy_peak;
 
+    /* The firmware log ring stores at most 159 message bytes. Keep each
+     * acceptance record below that limit so no budget fields are truncated. */
     aster_logf(ASTER_LOG_INFO,
                "S31_GFX_ACCEPTANCE_BUDGET pixels=%u guest_surface=%u "
-               "frame_staging=%u app_ring=%u app_arena=%u "
-               "firmware_command_copy=%u firmware_arena_copy=%u "
-               "firmware_copy_peak=%u logical_payload_peak=%u result=PASS",
+               "frame_staging=%u app_ring=%u app_arena=%u",
                (unsigned)TEST_PIXELS,
                (unsigned)TEST_FRAME_BYTES,
                (unsigned)TEST_FRAME_BYTES,
                (unsigned)ring_bytes,
-               (unsigned)arena_bytes,
+               (unsigned)arena_bytes);
+    aster_logf(ASTER_LOG_INFO,
+               "S31_GFX_ACCEPTANCE_COPY command_copy=%u arena_copy=%u "
+               "copy_peak=%u logical_peak=%u result=PASS",
                (unsigned)ring_bytes,
                (unsigned)arena_bytes,
                (unsigned)firmware_copy_peak,
