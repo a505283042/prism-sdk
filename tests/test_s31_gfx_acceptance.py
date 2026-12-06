@@ -50,10 +50,7 @@ class S31GfxAcceptance(unittest.TestCase):
 
     def test_device_log_handles_concatenated_serial_records(self):
         output = self.success_log().replace(
-            "\\nI S31_GFX_ACCEPTANCE_", "I S31_GFX_ACCEPTANCE_"
-        ).replace(
-            "cycles=1000\\nI S31_GFX_ACCEPTANCE_PROGRESS",
-            "cycles=1000I S31_GFX_ACCEPTANCE_PROGRESS",
+            "\nI S31_GFX_ACCEPTANCE_", "I S31_GFX_ACCEPTANCE_"
         ).replace(
             "elapsed_ms=22000", "elapsed_ms=22000S31_GFX_ACCEPTANCE_STOP"
         )
