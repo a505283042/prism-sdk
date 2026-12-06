@@ -14,6 +14,8 @@ jobs:
       - run: python tools/aster.py build --all --target xtensa --aot
       - name: Prepare FakePod S31 GFX acceptance package
         run: python tools/s31_gfx_acceptance.py prepare --out artifacts/s31-gfx-acceptance-ci
+      - name: Prepare FakePod S31 Surface lifecycle acceptance package
+        run: python tools/s31_surface_acceptance.py prepare --out artifacts/s31-surface-acceptance-ci
       - name: Independent template AOT build
         run: |
           python tools/aster.py init "$RUNNER_TEMP/aster-game" --template swipe-game --id test.cli.game
@@ -40,6 +42,16 @@ jobs:
             artifacts/s31-gfx-acceptance-ci/ACCEPTANCE-REPORT.md
             artifacts/s31-gfx-acceptance-ci/packages/*.ast
             artifacts/s31-gfx-acceptance-ci/build.log
+          if-no-files-found: error
+      - name: Upload S31 Surface acceptance package and preparation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: s31-surface-acceptance-app
+          path: |
+            artifacts/s31-surface-acceptance-ci/acceptance.json
+            artifacts/s31-surface-acceptance-ci/ACCEPTANCE-REPORT.md
+            artifacts/s31-surface-acceptance-ci/packages/*.ast
+            artifacts/s31-surface-acceptance-ci/build.log
           if-no-files-found: error
       - name: Publish CPU-targeted example packages
         uses: actions/upload-artifact@v4
