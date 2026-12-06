@@ -163,6 +163,36 @@ class Deployment(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "APP installation failed" if "install failed:" in response else "did not confirm"):
                         deploy.main(args)
 
+    def test_clear_log_runs_after_install_and_before_app_start(self):
+        import deploy
+        abi = aster_board.get("xtensa")["abi"]
+        sender = SimpleNamespace(
+            find_port=lambda *a, **kw: (
+                "/dev/fake", f"PONG sd=1 product=aster target=xtensa abi={abi}"
+            ),
+            send_file=lambda *a, **kw: "OK",
+        )
+        responses = [
+            "installed OK\\r\\naster:~$ ",
+            "cleared\\r\\naster:~$ ",
+            "started test.hello\\r\\naster:~$ ",
+        ]
+        with patch.object(deploy, "check", return_value={"id": "test.hello"}), \\
+             patch.dict(sys.modules, {"aster_send": sender}), \\
+             patch.object(deploy, "shell_command", side_effect=responses) as shell:
+            self.assertEqual(
+                deploy.main(["test.ast", "--target", "xtensa", "--run", "--clear-log"]),
+                0,
+            )
+        self.assertEqual(
+            [call.args[1] for call in shell.call_args_list],
+            [
+                "aster app install /SD:/aster/apps/test.hello.ast",
+                "aster log clear",
+                "aster app start test.hello",
+            ],
+        )
+
     def test_failed_transfer_cannot_install_stale_package(self):
         import deploy
         abi = aster_board.get("xtensa")["abi"]
