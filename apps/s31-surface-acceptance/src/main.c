@@ -367,12 +367,11 @@ ASTER_APP_EXPORT void aster_app_event(const aster_event_t *event)
         aster_logf(ASTER_LOG_INFO,
                    "S31_SURFACE_ACCEPTANCE_DONE cycles=%u simple=%u cancelled=%u "
                    "active_destroy=%u scale_fit=%u stale_checks=%u live_stale_calls=%u "
-                   "busy_checks=%u checks=%u passes=%u failures=%u elapsed_ms=%u",
+                   "busy_checks=%u failures=%u",
                    (unsigned)s_cycles, (unsigned)s_simple, (unsigned)s_cancelled,
                    (unsigned)s_active_destroy, (unsigned)s_scale_fit,
                    (unsigned)s_stale_checks, (unsigned)s_live_stale_calls,
-                   (unsigned)s_busy_checks, (unsigned)s_checks, (unsigned)s_passes,
-                   (unsigned)s_failures, (unsigned)elapsed);
+                   (unsigned)s_busy_checks, (unsigned)s_failures);
         aster_app_exit(0);
     }
 }
