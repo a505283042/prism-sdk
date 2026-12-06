@@ -52,7 +52,7 @@ def shell_command(port, command, timeout=45, connection=None,
                                 return reply
                     # A synchronous start failure is already final; do not wait
                     # for acceptance markers that this APP cannot emit.
-                    if re.search(r"(?m)^\\s*start failed:\\s*-?\\d+", reply):
+                    if re.search(r"(?m)^\s*start failed:\s*-?\d+", reply):
                         return reply
                     missing = [marker for marker in markers if marker not in reply]
                     if missing:
@@ -120,7 +120,7 @@ def main(argv=None):
         if args.run:
             if args.clear_log:
                 response = shell_command(console, "aster log clear", connection=connection)
-                if not re.search(r"(?m)^\\s*cleared\\s*$", response):
+                if not re.search(r"(?m)^\s*cleared\s*$", response):
                     raise RuntimeError("device did not confirm log ring clear")
             response = shell_command(
                 console, "aster app start " + manifest["id"],
