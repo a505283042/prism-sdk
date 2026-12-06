@@ -44,6 +44,27 @@ and writes a machine-readable record plus Markdown report.
 
 The script never flashes firmware. It only installs and runs the APP.
 
+## Windows hosts without a local RISC-V wamrc
+
+The Linux CI workflow also publishes the RISC-V AOT package as the
+`s31-surface-acceptance-app` artifact. Download that artifact from the
+successful GitHub Actions run and extract it. The package is
+`packages/aster.s31.surface.acceptance.ast`.
+
+Import the CI-built package and run the same device acceptance without a
+local `wamrc`:
+
+    .\\tools\\s31_surface_acceptance.ps1 -Port COM3 -Console COM3 -Package "C:\\path\\to\\packages\\aster.s31.surface.acceptance.ast"
+
+Or use the Python stages directly:
+
+    py -3.13 tools/s31_surface_acceptance.py prepare --out artifacts/s31-surface-acceptance/ci-package-run --package "C:\\path\\to\\aster.s31.surface.acceptance.ast"
+    py -3.13 tools/s31_surface_acceptance.py deploy --run-dir artifacts/s31-surface-acceptance/ci-package-run --port COM3 --console COM3
+
+The imported package name must be exactly `aster.s31.surface.acceptance.ast`.
+The deploy stage validates the AOT package against the RISC-V target before
+transferring it. The package SHA-256 is recorded in the evidence report.
+
 ## Manual stages
 
 Build/package only:
