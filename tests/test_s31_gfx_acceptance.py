@@ -62,6 +62,34 @@ class S31GfxAcceptance(unittest.TestCase):
         self.assertEqual(result["copy_status"], "PASS")
         self.assertEqual(result["done"]["elapsed_ms"], "22000")
 
+    def test_timeout_warning_marker_names_are_not_device_evidence(self):
+        output = "\\n".join([
+            "WARNING: timed out waiting for device marker(s): "
+            "S31_GFX_ACCEPTANCE_BEGIN, S31_GFX_ACCEPTANCE_BUDGET, "
+            "S31_GFX_ACCEPTANCE_COPY, S31_GFX_ACCEPTANCE_MAX_BATCH, "
+            "S31_GFX_ACCEPTANCE_DONE",
+            "id=aster.s31.gfx.acceptance name=S31 target=riscv "
+            "supported_boards=fakepod-s31 hdr=64 result=-5",
+            "start failed: -5 (busy, stop the running app first)",
+        ])
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["start_status"], "FAIL")
+        self.assertIn("-5", result["start_error"])
+        self.assertEqual(result["surface_status"], "FAIL")
+        self.assertEqual(result["frame_status"], "FAIL")
+        self.assertEqual(result["max_batch"], {})
+        self.assertEqual(result["done"], {})
+
+    def test_real_records_are_found_after_timeout_warning(self):
+        warning = (
+            "WARNING: timed out waiting for device marker(s): "
+            "S31_GFX_ACCEPTANCE_BEGIN, S31_GFX_ACCEPTANCE_MAX_BATCH"
+        )
+        result = ha.parse_device_output(warning + "\\n" + self.success_log())
+        self.assertEqual(result["surface_status"], "PASS")
+        self.assertEqual(result["max_batch_status"], "PASS")
+        self.assertEqual(result["frame_status"], "PASS")
+
     def test_device_log_requires_all_cancel_verifications(self):
         output = self.success_log().replace("cancel_verified=500 errors=0", "cancel_verified=499 errors=0")
         result = ha.parse_device_output(output)
