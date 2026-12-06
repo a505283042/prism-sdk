@@ -50,6 +50,10 @@ def shell_command(port, command, timeout=45, connection=None,
                             )
                             if all(marker in reply for marker in markers):
                                 return reply
+                    # A synchronous start failure is already final; do not wait
+                    # for acceptance markers that this APP cannot emit.
+                    if re.search(r"(?m)^\\s*start failed:\\s*-?\\d+", reply):
+                        return reply
                     missing = [marker for marker in markers if marker not in reply]
                     if missing:
                         print(
@@ -89,6 +93,8 @@ def main(argv=None):
     parser.add_argument("--pubkey", type=Path)
     parser.add_argument("--wait-for-marker", action="append", default=[])
     parser.add_argument("--wait-timeout", type=float, default=45.0)
+    parser.add_argument("--clear-log", action="store_true",
+                        help="clear the device log ring immediately before starting the APP")
     args = parser.parse_args(argv)
     target = aster_board.get(args.target)
     manifest = check(args.package, args.pubkey, args.target)
@@ -112,6 +118,10 @@ def main(argv=None):
         if not re.search(r"(?m)^\s*installed OK\s*$", response):
             raise RuntimeError(installation_error(response))
         if args.run:
+            if args.clear_log:
+                response = shell_command(console, "aster log clear", connection=connection)
+                if not re.search(r"(?m)^\\s*cleared\\s*$", response):
+                    raise RuntimeError("device did not confirm log ring clear")
             response = shell_command(
                 console, "aster app start " + manifest["id"],
                 connection=connection, wait_for=args.wait_for_marker,
