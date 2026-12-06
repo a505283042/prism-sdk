@@ -67,7 +67,24 @@ def save_json(path: Path, value: dict) -> None:
 
 
 def parse_kv(line: str) -> dict[str, str]:
-    return dict(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)", line))
+    # Numeric values are matched before generic tokens. Some ESP-IDF log
+    # backends concatenate adjacent log records without a newline, e.g.
+    # "cycles=40I (123) ..."; capturing the numeric prefix avoids "40I".
+    return dict(re.findall(
+        r"([A-Za-z_][A-Za-z0-9_]*)=(-?\d+|[A-Za-z0-9_.-]+)", line
+    ))
+
+
+def parse_marker(output: str, marker: str) -> dict[str, str]:
+    """Extract one marker payload even when serial log records are concatenated."""
+    marker_names = "BEGIN|PROGRESS|DONE|STOP|FAIL|ASSERT_FAIL"
+    pattern = re.compile(
+        re.escape(marker) + r"\s*(.*?)(?=S31_SURFACE_ACCEPTANCE_(?:" +
+        marker_names + r")\b|$)",
+        re.S,
+    )
+    match = pattern.search(output)
+    return parse_kv(match.group(1)) if match else {}
 
 
 def parse_heap_snapshot(output: str) -> dict | None:
@@ -108,17 +125,15 @@ def capture_memory(port: str) -> dict:
                 reply = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", output.decode(errors="replace"))
                 echo = reply.find(command)
                 if echo >= 0 and "aster:~$" in reply[echo + len(command):]:
-                    # The UI-owner snapshot is queued asynchronously and may
-                    # arrive after the shell has already printed its prompt.
-                    quiet_deadline = time.monotonic() + 1.0
-                    hard_deadline = time.monotonic() + 3.0
-                    while time.monotonic() < hard_deadline:
-                        chunk = connection.read(4096)
-                        if chunk:
-                            output.extend(chunk)
-                            quiet_deadline = time.monotonic() + 0.4
-                        elif time.monotonic() >= quiet_deadline:
+                    # The UI-owner snapshot is queued asynchronously and can
+                    # arrive well after the shell prompt. Wait for the actual
+                    # THEME HEAP record, not merely a quiet serial interval.
+                    heap_deadline = time.monotonic() + 10.0
+                    while time.monotonic() < heap_deadline:
+                        text = output.decode(errors="replace")
+                        if parse_heap_snapshot(text) is not None:
                             break
+                        output.extend(connection.read(4096))
                     text = output.decode(errors="replace")
                     return {
                         "captured_utc": utc_now(),
@@ -130,15 +145,16 @@ def capture_memory(port: str) -> dict:
 
 
 def parse_device_output(output: str) -> dict:
-    begin_match = re.search(r"(?m)^.*?S31_SURFACE_ACCEPTANCE_BEGIN\s+(.+)$", output)
-    done_match = re.search(r"(?m)^.*?S31_SURFACE_ACCEPTANCE_DONE\s+(.+)$", output)
-    stop_match = re.search(r"(?m)^.*?S31_SURFACE_ACCEPTANCE_STOP\s+(.+)$", output)
-    begin = parse_kv(begin_match.group(1)) if begin_match else {}
-    done = parse_kv(done_match.group(1)) if done_match else {}
-    stop = parse_kv(stop_match.group(1)) if stop_match else {}
+    # aster_logf records can be adjacent on the shared serial console. Parse
+    # between marker tokens rather than assuming one marker per text line.
+    begin = parse_marker(output, "S31_SURFACE_ACCEPTANCE_BEGIN")
+    done = parse_marker(output, "S31_SURFACE_ACCEPTANCE_DONE")
+    stop = parse_marker(output, "S31_SURFACE_ACCEPTANCE_STOP")
     install = bool(re.search(r"(?m)^\s*installed OK\s*$", output))
     start = bool(re.search(r"(?m)^\s*started\s+" + re.escape(APP_ID) + r"\s*$", output))
-    failed = "S31_SURFACE_ACCEPTANCE_FAIL" in output or "S31_SURFACE_ACCEPTANCE_ASSERT_FAIL" in output
+    failed = bool(re.search(
+        r"S31_SURFACE_ACCEPTANCE_(?:FAIL|ASSERT_FAIL)\b", output
+    ))
 
     begin_ok = all(str(begin.get(key, "")) == str(value) for key, value in {
         "board": EXPECTED["board"],
@@ -371,6 +387,8 @@ def deploy(args) -> int:
                 sys.executable, str(ROOT / "tools" / "deploy.py"),
                 str(package), "--target", TARGET,
                 "--port", args.port, "--console", args.console, "--run",
+                "--wait-for-marker", "S31_SURFACE_ACCEPTANCE_STOP",
+                "--wait-timeout", "45",
             ]
             if args.pubkey:
                 command += ["--pubkey", str(args.pubkey.resolve())]
