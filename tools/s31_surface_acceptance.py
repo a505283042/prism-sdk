@@ -88,22 +88,27 @@ def parse_marker(output: str, marker: str) -> dict[str, str]:
 
 
 def parse_heap_snapshot(output: str) -> dict | None:
-    pattern = re.compile(
-        r"THEME HEAP\s+"
-        r"internal_free=(\d+)\s+internal_min=(\d+)\s+"
-        r"internal_largest=(\d+)\s+internal_alloc_blocks=(\d+)\s+"
-        r"psram_free=(\d+)\s+psram_min=(\d+)\s+"
+    # The firmware emits Internal RAM and PSRAM as two separate THEME HEAP
+    # records. Accept that native format, as well as older combined records.
+    internal_pattern = re.compile(
+        r"THEME HEAP\s+internal_free=(\d+)\s+internal_min=(\d+)\s+"
+        r"internal_largest=(\d+)\s+internal_alloc_blocks=(\d+)"
+    )
+    psram_pattern = re.compile(
+        r"THEME HEAP\s+psram_free=(\d+)\s+psram_min=(\d+)\s+"
         r"psram_largest=(\d+)\s+psram_alloc_blocks=(\d+)"
     )
-    matches = list(pattern.finditer(output))
-    if not matches:
+    internal = list(internal_pattern.finditer(output))
+    psram = list(psram_pattern.finditer(output))
+    if not internal or not psram:
         return None
     keys = (
         "internal_free", "internal_min", "internal_largest",
         "internal_alloc_blocks", "psram_free", "psram_min",
         "psram_largest", "psram_alloc_blocks",
     )
-    return {key: int(value) for key, value in zip(keys, matches[-1].groups())}
+    values = (*internal[-1].groups(), *psram[-1].groups())
+    return {key: int(value) for key, value in zip(keys, values)}
 
 
 def capture_memory(port: str) -> dict:
