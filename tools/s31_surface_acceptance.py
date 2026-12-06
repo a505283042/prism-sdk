@@ -175,7 +175,7 @@ def write_report(run_dir: Path, metadata: dict) -> None:
         for key in MEMORY_FIELDS
     )
     checks = {
-        "build": metadata.get("build_status") == "PASS",
+        "AOT_package": metadata.get("build_status") == "PASS",
         "deploy": device.get("deploy_status") == "PASS",
         "install": device.get("install_status") == "PASS",
         "start": device.get("start_status") == "PASS",
