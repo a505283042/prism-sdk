@@ -22,6 +22,33 @@ class S31SurfaceAcceptance(unittest.TestCase):
             "I S31_SURFACE_ACCEPTANCE_STOP active_surface=0 cleanup_rc=0",
         ])
 
+    def test_prepare_imports_prebuilt_aot_package_without_local_wamrc(self):
+        import argparse
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / ha.PACKAGE_NAME
+            source.write_bytes(b"verified-ci-aot-package")
+            run_dir = root / "run"
+            args = argparse.Namespace(out=run_dir, package=source)
+            self.assertEqual(ha.prepare(args), 0)
+            copied = run_dir / "packages" / ha.PACKAGE_NAME
+            self.assertEqual(copied.read_bytes(), source.read_bytes())
+            metadata = json.loads((run_dir / "acceptance.json").read_text(encoding="utf-8"))
+            self.assertEqual(metadata["package_source"], "prebuilt-aot-package")
+            self.assertEqual(metadata["package_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+
+    def test_prepare_rejects_wrong_prebuilt_package_name(self):
+        import argparse
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "wrong.ast"
+            source.write_bytes(b"not-the-s31-package")
+            args = argparse.Namespace(out=root / "run", package=source)
+            with self.assertRaises(RuntimeError):
+                ha.prepare(args)
+
     def test_device_log_requires_all_lifecycle_cases_and_cleanup(self):
         result = ha.parse_device_output(self.success_log())
         self.assertEqual(result["install_status"], "PASS")
