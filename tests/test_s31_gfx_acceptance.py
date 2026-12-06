@@ -63,7 +63,7 @@ class S31GfxAcceptance(unittest.TestCase):
         self.assertEqual(result["done"]["elapsed_ms"], "22000")
 
     def test_timeout_warning_marker_names_are_not_device_evidence(self):
-        output = "\\n".join([
+        output = "\n".join([
             "WARNING: timed out waiting for device marker(s): "
             "S31_GFX_ACCEPTANCE_BEGIN, S31_GFX_ACCEPTANCE_BUDGET, "
             "S31_GFX_ACCEPTANCE_COPY, S31_GFX_ACCEPTANCE_MAX_BATCH, "
@@ -85,7 +85,7 @@ class S31GfxAcceptance(unittest.TestCase):
             "WARNING: timed out waiting for device marker(s): "
             "S31_GFX_ACCEPTANCE_BEGIN, S31_GFX_ACCEPTANCE_MAX_BATCH"
         )
-        result = ha.parse_device_output(warning + "\\n" + self.success_log())
+        result = ha.parse_device_output(warning + "\n" + self.success_log())
         self.assertEqual(result["surface_status"], "PASS")
         self.assertEqual(result["max_batch_status"], "PASS")
         self.assertEqual(result["frame_status"], "PASS")
