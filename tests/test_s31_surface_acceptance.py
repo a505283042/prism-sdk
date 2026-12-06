@@ -125,6 +125,28 @@ class S31SurfaceAcceptance(unittest.TestCase):
         result = ha.parse_device_output(output)
         self.assertEqual(result["cleanup_status"], "FAIL")
 
+    def test_memory_snapshot_parser_accepts_firmware_split_heap_lines(self):
+        output = (
+            "THEME HEAP internal_free=124103 internal_min=81352 "
+            "internal_largest=39936 internal_alloc_blocks=348\n"
+            "THEME HEAP psram_free=14662620 psram_min=12603160 "
+            "psram_largest=14417920 psram_alloc_blocks=131\n"
+        )
+        snapshot = ha.parse_heap_snapshot(output)
+        self.assertIsNotNone(snapshot)
+        self.assertEqual(snapshot["internal_free"], 124103)
+        self.assertEqual(snapshot["internal_alloc_blocks"], 348)
+        self.assertEqual(snapshot["psram_free"], 14662620)
+        self.assertEqual(snapshot["psram_alloc_blocks"], 131)
+
+    def test_device_log_accepts_compact_done_marker(self):
+        output = self.success_log().replace(
+            "checks=700 passes=700 failures=0 elapsed_ms=1800",
+            "failures=0",
+        )
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["lifecycle_status"], "PASS")
+
     def test_memory_snapshot_parser(self):
         output = (
             "THEME HEAP internal_free=124103 internal_min=81352 internal_largest=39936 "
