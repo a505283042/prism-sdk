@@ -81,25 +81,36 @@ def parse_kv(line: str) -> dict[str, str]:
     return dict(re.findall(pattern, line))
 
 
-def marker_fields(output: str, marker: str) -> dict[str, str]:
-    match = re.search(re.escape(marker) + r"\s+", output)
-    if not match:
-        return {}
-    tail = output[match.end():]
-    next_marker = re.search(r"S31_GFX_ACCEPTANCE_[A-Z_]+", tail)
-    payload = tail[:next_marker.start()] if next_marker else tail
-    return parse_kv(payload)
+def marker_fields(output: str, marker: str, required: tuple[str, ...] = ()) -> dict[str, str]:
+    # deploy.py prints a timeout warning containing the names of missing
+    # markers. Accept only occurrences followed by this record's own fields.
+    for match in re.finditer(re.escape(marker) + r"\s+", output):
+        tail = output[match.end():]
+        next_marker = re.search(r"S31_GFX_ACCEPTANCE_[A-Z_]+", tail)
+        payload = tail[:next_marker.start()] if next_marker else tail
+        fields = parse_kv(payload)
+        if all(key in fields for key in required):
+            return fields
+    return {}
 
 
 def parse_device_output(output: str) -> dict:
-    begin = marker_fields(output, "S31_GFX_ACCEPTANCE_BEGIN")
-    done = marker_fields(output, "S31_GFX_ACCEPTANCE_DONE")
-    max_batch = marker_fields(output, "S31_GFX_ACCEPTANCE_MAX_BATCH")
-    budget = marker_fields(output, "S31_GFX_ACCEPTANCE_BUDGET")
-    copy = marker_fields(output, "S31_GFX_ACCEPTANCE_COPY")
+    begin = marker_fields(output, "S31_GFX_ACCEPTANCE_BEGIN",
+                          ("board", "width", "height", "flags", "ptr_nonnull"))
+    done = marker_fields(output, "S31_GFX_ACCEPTANCE_DONE",
+                         ("cycles", "commits", "cancels", "cancel_verified", "errors"))
+    max_batch = marker_fields(output, "S31_GFX_ACCEPTANCE_MAX_BATCH",
+                              ("commands", "arena", "firmware_copy_peak", "result"))
+    budget = marker_fields(output, "S31_GFX_ACCEPTANCE_BUDGET",
+                           ("pixels", "guest_surface", "frame_staging", "app_ring", "app_arena"))
+    copy = marker_fields(output, "S31_GFX_ACCEPTANCE_COPY",
+                         ("command_copy", "arena_copy", "copy_peak", "logical_peak", "result"))
     install = bool(re.search(r"(?m)^\s*installed OK\s*$", output))
     start = bool(re.search(r"(?m)^\s*started\s+" + re.escape(APP_ID) + r"\s*$", output))
-    failed = "S31_GFX_ACCEPTANCE_FAIL" in output
+    failure = marker_fields(output, "S31_GFX_ACCEPTANCE_FAIL", ("stage",))
+    failed = bool(failure)
+    start_error_match = re.search(r"(?m)^\s*start failed:\s*([^\r\n]+)", output)
+    start_error = start_error_match.group(1).strip() if start_error_match else ""
 
     surface_ok = all(str(begin.get(key, "")) == str(value) for key, value in {
         "board": EXPECTED["board"],
@@ -143,6 +154,8 @@ def parse_device_output(output: str) -> dict:
         "max_batch_status": "PASS" if max_batch_ok and not failed else "FAIL",
         "budget_status": "PASS" if budget_ok and not failed else "FAIL",
         "copy_status": "PASS" if copy_ok and not failed else "FAIL",
+        "start_error": start_error,
+        "failure": failure,
         "begin": begin,
         "done": done,
         "max_batch": max_batch,
@@ -210,6 +223,7 @@ def write_report(run_dir: Path, metadata: dict) -> None:
 
 - Install: {device.get('install_status', 'NOT_RUN')}
 - Start: {device.get('start_status', 'NOT_RUN')}
+- Start error: {device.get('start_error') or '—'}
 - Surface: {device.get('surface_status', 'NOT_RUN')}
 - Frame transactions: {device.get('frame_status', 'NOT_RUN')}
 - Maximum GFX batch: {device.get('max_batch_status', 'NOT_RUN')}
@@ -313,7 +327,7 @@ def deploy(args) -> int:
     command = [
         sys.executable, str(ROOT / "tools" / "deploy.py"),
         str(package), "--target", TARGET,
-        "--port", args.port, "--console", args.console, "--run",
+        "--port", args.port, "--console", args.console, "--run", "--clear-log",
         "--wait-for-marker", "S31_GFX_ACCEPTANCE_BEGIN",
         "--wait-for-marker", "S31_GFX_ACCEPTANCE_BUDGET",
         "--wait-for-marker", "S31_GFX_ACCEPTANCE_COPY",
