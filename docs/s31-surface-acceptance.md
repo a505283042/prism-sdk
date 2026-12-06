@@ -58,10 +58,10 @@ Regenerate the report after reviewing memory evidence:
 
     py -3.13 tools/s31_surface_acceptance.py report --run-dir artifacts/s31-surface-acceptance/manual-run --memory-result PASS
 
-If the asynchronous memory snapshot was not captured, supply all six metrics
-for both phases. Example:
-
-    py -3.13 tools/s31_surface_acceptance.py report --run-dir artifacts/s31-surface-acceptance/manual-run --before-internal-free 124171 --after-internal-free 124103 --before-internal-largest 39936 --after-internal-largest 39936 --before-internal-alloc-blocks 346 --after-internal-alloc-blocks 348 --before-psram-free 14662620 --after-psram-free 14662620 --before-psram-largest 14417920 --after-psram-largest 14417920 --before-psram-alloc-blocks 131 --after-psram-alloc-blocks 131 --memory-result PASS
+If the asynchronous memory snapshot was not captured, supply the six metrics
+for both phases using the `--before-*` and `--after-*` options listed by
+`py -3.13 tools/s31_surface_acceptance.py report --help`. Enter values from
+this run's own logs; never reuse readings from an earlier run.
 
 ## Acceptance criteria
 
