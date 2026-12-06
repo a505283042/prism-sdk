@@ -189,7 +189,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual(
             [call.args[1] for call in shell.call_args_list],
             [
-                "aster app install /SD:/aster/apps/test.hello.ast",
+                "aster app install /SD:/test.hello.ast",
                 "aster log clear",
                 "aster app start test.hello",
             ],
