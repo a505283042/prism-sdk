@@ -200,6 +200,14 @@ def write_report(run_dir: Path, metadata: dict) -> None:
 - Memory budget fields: {json.dumps(device.get('budget', {}), ensure_ascii=False)}
 - Failure marker: {device.get('failure_marker_seen', 'NOT_RUN')}
 
+## Logical GFX payload budget
+
+The budget fields above describe known payload sizes, not measured heap free-space deltas.
+`logical_payload_peak` sums the Guest RGB565 surface, private Frame staging, APP command
+ring and arena, and the simultaneous firmware command/arena copies. It excludes WAMR
+reserved linear-memory capacity, allocator metadata/alignment, runtime stacks, DMA buffers,
+the optional LCD capture snapshot, and unrelated UI/audio allocations.
+
 ## Memory snapshots (bytes)
 
 | Metric | Before | After | Delta |
