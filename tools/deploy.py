@@ -34,6 +34,8 @@ def shell_command(port, command, timeout=45, connection=None,
                     markers = tuple(wait_for or ())
                     if not markers or all(marker in reply for marker in markers):
                         return reply
+                    if re.search(r"(?m)^\s*start failed:\s*-?\d+", reply):
+                        return reply
 
                     # The app-start command acknowledges immediately while the
                     # APP continues asynchronously. Keep the same console open
@@ -49,6 +51,8 @@ def shell_command(port, command, timeout=45, connection=None,
                                 output.decode(errors="replace"),
                             )
                             if all(marker in reply for marker in markers):
+                                return reply
+                            if re.search(r"(?m)^\s*start failed:\s*-?\d+", reply):
                                 return reply
                     # A synchronous start failure is already final; do not wait
                     # for acceptance markers that this APP cannot emit.
