@@ -2,8 +2,11 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import deploy as deploy_tool
 SPEC = importlib.util.spec_from_file_location(
     "s31_surface_acceptance", ROOT / "tools" / "s31_surface_acceptance.py"
 )
@@ -16,10 +19,10 @@ class S31SurfaceAcceptance(unittest.TestCase):
         return "\n".join([
             "installed OK",
             "started aster.s31.surface.acceptance",
-            "I S31_SURFACE_ACCEPTANCE_BEGIN board=fakepod-s31 soc=esp32s31 width=460 height=460 cycles=40",
-            "I S31_SURFACE_ACCEPTANCE_PROGRESS cycles=40 checks=700 failures=0",
-            "I S31_SURFACE_ACCEPTANCE_DONE cycles=40 simple=10 cancelled=10 active_destroy=10 scale_fit=10 stale_checks=395 live_stale_calls=39 busy_checks=40 checks=700 passes=700 failures=0 elapsed_ms=1800",
-            "I S31_SURFACE_ACCEPTANCE_STOP active_surface=0 cleanup_rc=0",
+            "I (10) aster_app: S31_SURFACE_ACCEPTANCE_BEGIN board=fakepod-s31 soc=esp32s31 width=460 height=460 cycles=40",
+            "I (11) aster_app: S31_SURFACE_ACCEPTANCE_PROGRESS cycles=40 checks=700 failures=0",
+            "I (12) aster_app: S31_SURFACE_ACCEPTANCE_DONE cycles=40 simple=10 cancelled=10 active_destroy=10 scale_fit=10 stale_checks=395 live_stale_calls=39 busy_checks=40 checks=700 passes=700 failures=0 elapsed_ms=1800",
+            "I (13) aster_app: S31_SURFACE_ACCEPTANCE_STOP active_surface=0 cleanup_rc=0",
         ])
 
     def test_prepare_imports_prebuilt_aot_package_without_local_wamrc(self):
@@ -56,6 +59,51 @@ class S31SurfaceAcceptance(unittest.TestCase):
         self.assertEqual(result["surface_status"], "PASS")
         self.assertEqual(result["lifecycle_status"], "PASS")
         self.assertEqual(result["cleanup_status"], "PASS")
+
+    def test_device_log_parses_concatenated_markers_and_numeric_log_suffix(self):
+        output = (
+            "installed OK\nstarted aster.s31.surface.acceptance\n"
+            "I (10) aster_app: S31_SURFACE_ACCEPTANCE_BEGIN "
+            "board=fakepod-s31 soc=esp32s31 width=460 height=460 cycles=40"
+            "I (11) aster_app: S31_SURFACE_ACCEPTANCE_PROGRESS cycles=40 checks=700 failures=0"
+            "I (12) aster_app: S31_SURFACE_ACCEPTANCE_DONE cycles=40 simple=10 "
+            "cancelled=10 active_destroy=10 scale_fit=10 stale_checks=395 "
+            "live_stale_calls=39 busy_checks=40 checks=700 passes=700 failures=0"
+            "I (13) aster_app: S31_SURFACE_ACCEPTANCE_STOP active_surface=0 cleanup_rc=0"
+        )
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["begin"]["cycles"], "40")
+        self.assertEqual(result["done"]["cycles"], "40")
+        self.assertEqual(result["lifecycle_status"], "PASS")
+        self.assertEqual(result["cleanup_status"], "PASS")
+
+    def test_shell_command_waits_for_async_app_stop_marker(self):
+        class FakeSerial:
+            def __init__(self):
+                self.chunks = [
+                    b"aster app start aster.s31.surface.acceptance\r\n"
+                    b"started aster.s31.surface.acceptance\r\naster:~$ ",
+                    b"I (20) aster_app: S31_SURFACE_ACCEPTANCE_DONE cycles=40 "
+                    b"failures=0I (21) aster_app: S31_SURFACE_ACCEPTANCE_STOP "
+                    b"active_surface=0 cleanup_rc=0",
+                ]
+            def write(self, _data):
+                pass
+            def flush(self):
+                pass
+            def reset_input_buffer(self):
+                pass
+            def read(self, _size):
+                return self.chunks.pop(0) if self.chunks else b""
+
+        output = deploy_tool.shell_command(
+            "COM3", "aster app start aster.s31.surface.acceptance",
+            connection=FakeSerial(),
+            wait_for=["S31_SURFACE_ACCEPTANCE_STOP"],
+            wait_timeout=1,
+        )
+        self.assertIn("S31_SURFACE_ACCEPTANCE_DONE", output)
+        self.assertIn("S31_SURFACE_ACCEPTANCE_STOP", output)
 
     def test_device_log_rejects_incomplete_cycle_count(self):
         output = self.success_log().replace("cycles=40 simple=10", "cycles=39 simple=10")
