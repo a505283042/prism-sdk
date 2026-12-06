@@ -100,15 +100,31 @@ def parse_heap_snapshot(output: str) -> dict | None:
     )
     internal = list(internal_pattern.finditer(output))
     psram = list(psram_pattern.finditer(output))
-    if not internal or not psram:
-        return None
     keys = (
         "internal_free", "internal_min", "internal_largest",
         "internal_alloc_blocks", "psram_free", "psram_min",
         "psram_largest", "psram_alloc_blocks",
     )
-    values = (*internal[-1].groups(), *psram[-1].groups())
-    return {key: int(value) for key, value in zip(keys, values)}
+    if internal and psram:
+        values = (*internal[-1].groups(), *psram[-1].groups())
+        return {key: int(value) for key, value in zip(keys, values)}
+
+    # Backward compatibility: accept a legacy single-line record containing
+    # both heap regions after one THEME HEAP prefix.
+    combined_pattern = re.compile(
+        r"THEME HEAP\s+"
+        r"internal_free=(\d+)\s+internal_min=(\d+)\s+"
+        r"internal_largest=(\d+)\s+internal_alloc_blocks=(\d+)\s+"
+        r"psram_free=(\d+)\s+psram_min=(\d+)\s+"
+        r"psram_largest=(\d+)\s+psram_alloc_blocks=(\d+)"
+    )
+    combined = list(combined_pattern.finditer(output))
+    if not combined:
+        return None
+    return {
+        key: int(value)
+        for key, value in zip(keys, combined[-1].groups())
+    }
 
 
 def capture_memory(port: str) -> dict:
