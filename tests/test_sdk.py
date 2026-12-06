@@ -173,13 +173,15 @@ class Deployment(unittest.TestCase):
             send_file=lambda *a, **kw: "OK",
         )
         responses = [
-            "installed OK\\r\\naster:~$ ",
-            "cleared\\r\\naster:~$ ",
-            "started test.hello\\r\\naster:~$ ",
+            "installed OK\r\naster:~$ ",
+            "cleared\r\naster:~$ ",
+            "started test.hello\r\naster:~$ ",
         ]
-        with patch.object(deploy, "check", return_value={"id": "test.hello"}), \\
-             patch.dict(sys.modules, {"aster_send": sender}), \\
-             patch.object(deploy, "shell_command", side_effect=responses) as shell:
+        with (
+            patch.object(deploy, "check", return_value={"id": "test.hello"}),
+            patch.dict(sys.modules, {"aster_send": sender}),
+            patch.object(deploy, "shell_command", side_effect=responses) as shell,
+        ):
             self.assertEqual(
                 deploy.main(["test.ast", "--target", "xtensa", "--run", "--clear-log"]),
                 0,
