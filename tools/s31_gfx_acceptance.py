@@ -70,18 +70,33 @@ def save_json(path: Path, value: dict) -> None:
 
 
 def parse_kv(line: str) -> dict[str, str]:
-    return dict(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)", line))
+    # Serial/log-ring records may be concatenated without a newline. Numeric
+    # values stop before a trailing log-level byte; text values stop before
+    # the next acceptance marker or a trailing log-level byte.
+    pattern = (
+        r"([A-Za-z_][A-Za-z0-9_]*)="
+        r"(-?\d+|[A-Za-z][A-Za-z0-9_.-]*?)"
+        r"(?=\s|S31_GFX_ACCEPTANCE_[A-Z_]+|[A-Z]$|$)"
+    )
+    return dict(re.findall(pattern, line))
+
+
+def marker_fields(output: str, marker: str) -> dict[str, str]:
+    match = re.search(re.escape(marker) + r"\s+", output)
+    if not match:
+        return {}
+    tail = output[match.end():]
+    next_marker = re.search(r"S31_GFX_ACCEPTANCE_[A-Z_]+", tail)
+    payload = tail[:next_marker.start()] if next_marker else tail
+    return parse_kv(payload)
 
 
 def parse_device_output(output: str) -> dict:
-    begin_match = re.search(r"(?m)^.*?S31_GFX_ACCEPTANCE_BEGIN\s+(.+)$", output)
-    done_match = re.search(r"(?m)^.*?S31_GFX_ACCEPTANCE_DONE\s+(.+)$", output)
-    max_batch_match = re.search(r"(?m)^.*?S31_GFX_ACCEPTANCE_MAX_BATCH\s+(.+)$", output)
-    budget_match = re.search(r"(?m)^.*?S31_GFX_ACCEPTANCE_BUDGET\s+(.+)$", output)
-    begin = parse_kv(begin_match.group(1)) if begin_match else {}
-    done = parse_kv(done_match.group(1)) if done_match else {}
-    max_batch = parse_kv(max_batch_match.group(1)) if max_batch_match else {}
-    budget = parse_kv(budget_match.group(1)) if budget_match else {}
+    begin = marker_fields(output, "S31_GFX_ACCEPTANCE_BEGIN")
+    done = marker_fields(output, "S31_GFX_ACCEPTANCE_DONE")
+    max_batch = marker_fields(output, "S31_GFX_ACCEPTANCE_MAX_BATCH")
+    budget = marker_fields(output, "S31_GFX_ACCEPTANCE_BUDGET")
+    copy = marker_fields(output, "S31_GFX_ACCEPTANCE_COPY")
     install = bool(re.search(r"(?m)^\s*installed OK\s*$", output))
     start = bool(re.search(r"(?m)^\s*started\s+" + re.escape(APP_ID) + r"\s*$", output))
     failed = "S31_GFX_ACCEPTANCE_FAIL" in output
@@ -112,10 +127,12 @@ def parse_device_output(output: str) -> dict:
         "frame_staging": EXPECTED["frame_staging"],
         "app_ring": EXPECTED["app_ring"],
         "app_arena": EXPECTED["app_arena"],
-        "firmware_command_copy": EXPECTED["firmware_command_copy"],
-        "firmware_arena_copy": EXPECTED["firmware_arena_copy"],
-        "firmware_copy_peak": EXPECTED["firmware_copy_peak"],
-        "logical_payload_peak": EXPECTED["logical_payload_peak"],
+    }.items())
+    copy_ok = all(str(copy.get(key, "")) == str(value) for key, value in {
+        "command_copy": EXPECTED["firmware_command_copy"],
+        "arena_copy": EXPECTED["firmware_arena_copy"],
+        "copy_peak": EXPECTED["firmware_copy_peak"],
+        "logical_peak": EXPECTED["logical_payload_peak"],
         "result": "PASS",
     }.items())
     return {
@@ -125,10 +142,12 @@ def parse_device_output(output: str) -> dict:
         "frame_status": "PASS" if frame_ok and not failed else "FAIL",
         "max_batch_status": "PASS" if max_batch_ok and not failed else "FAIL",
         "budget_status": "PASS" if budget_ok and not failed else "FAIL",
+        "copy_status": "PASS" if copy_ok and not failed else "FAIL",
         "begin": begin,
         "done": done,
         "max_batch": max_batch,
         "budget": budget,
+        "copy": copy,
         "failure_marker_seen": failed,
     }
 
@@ -152,6 +171,7 @@ def write_report(run_dir: Path, metadata: dict) -> None:
         "frame": device.get("frame_status") == "PASS",
         "max_batch": device.get("max_batch_status") == "PASS",
         "budget": device.get("budget_status") == "PASS",
+        "copy": device.get("copy_status") == "PASS",
         "memory": memory_complete and memory.get("review") == "PASS",
         "visual": metadata.get("visual_result") == "PASS",
     }
@@ -194,10 +214,12 @@ def write_report(run_dir: Path, metadata: dict) -> None:
 - Frame transactions: {device.get('frame_status', 'NOT_RUN')}
 - Maximum GFX batch: {device.get('max_batch_status', 'NOT_RUN')}
 - Memory budget contract: {device.get('budget_status', 'NOT_RUN')}
+- Firmware copy budget: {device.get('copy_status', 'NOT_RUN')}
 - Surface BEGIN fields: {json.dumps(device.get('begin', {}), ensure_ascii=False)}
 - Frame DONE fields: {json.dumps(device.get('done', {}), ensure_ascii=False)}
 - Maximum batch fields: {json.dumps(device.get('max_batch', {}), ensure_ascii=False)}
 - Memory budget fields: {json.dumps(device.get('budget', {}), ensure_ascii=False)}
+- Firmware copy fields: {json.dumps(device.get('copy', {}), ensure_ascii=False)}
 - Failure marker: {device.get('failure_marker_seen', 'NOT_RUN')}
 
 ## Logical GFX payload budget
@@ -294,6 +316,7 @@ def deploy(args) -> int:
         "--port", args.port, "--console", args.console, "--run",
         "--wait-for-marker", "S31_GFX_ACCEPTANCE_BEGIN",
         "--wait-for-marker", "S31_GFX_ACCEPTANCE_BUDGET",
+        "--wait-for-marker", "S31_GFX_ACCEPTANCE_COPY",
         "--wait-for-marker", "S31_GFX_ACCEPTANCE_MAX_BATCH",
         "--wait-for-marker", "S31_GFX_ACCEPTANCE_DONE",
         "--wait-timeout", str(args.wait_timeout),
@@ -315,7 +338,7 @@ def deploy(args) -> int:
     print((run_dir / "ACCEPTANCE-REPORT.md").read_text(encoding="utf-8"))
     required_device_checks = (
         "install_status", "start_status", "surface_status",
-        "frame_status", "max_batch_status", "budget_status",
+        "frame_status", "max_batch_status", "budget_status", "copy_status",
     )
     return 0 if result.returncode == 0 and all(
         metadata["device"].get(key) == "PASS" for key in required_device_checks
