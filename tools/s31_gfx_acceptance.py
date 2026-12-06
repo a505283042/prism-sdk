@@ -76,7 +76,7 @@ def parse_kv(line: str) -> dict[str, str]:
     pattern = (
         r"([A-Za-z_][A-Za-z0-9_]*)="
         r"(-?\d+|[A-Za-z][A-Za-z0-9_.-]*?)"
-        r"(?=\s|S31_GFX_ACCEPTANCE_[A-Z_]+|[A-Z](?=\s)|$)"
+        r"(?=\s|S31_GFX_ACCEPTANCE_[A-Z_]+|[DIWEF](?=\s)|$)"
     )
     return dict(re.findall(pattern, line))
 
