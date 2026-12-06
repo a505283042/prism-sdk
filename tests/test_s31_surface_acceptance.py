@@ -1,0 +1,116 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "s31_surface_acceptance", ROOT / "tools" / "s31_surface_acceptance.py"
+)
+ha = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ha)
+
+
+class S31SurfaceAcceptance(unittest.TestCase):
+    def success_log(self):
+        return "\n".join([
+            "installed OK",
+            "started aster.s31.surface.acceptance",
+            "I S31_SURFACE_ACCEPTANCE_BEGIN board=fakepod-s31 soc=esp32s31 width=460 height=460 cycles=40",
+            "I S31_SURFACE_ACCEPTANCE_PROGRESS cycles=40 checks=700 failures=0",
+            "I S31_SURFACE_ACCEPTANCE_DONE cycles=40 simple=10 cancelled=10 active_destroy=10 scale_fit=10 stale_checks=395 live_stale_calls=39 busy_checks=40 checks=700 passes=700 failures=0 elapsed_ms=1800",
+            "I S31_SURFACE_ACCEPTANCE_STOP active_surface=0 cleanup_rc=0",
+        ])
+
+    def test_device_log_requires_all_lifecycle_cases_and_cleanup(self):
+        result = ha.parse_device_output(self.success_log())
+        self.assertEqual(result["install_status"], "PASS")
+        self.assertEqual(result["start_status"], "PASS")
+        self.assertEqual(result["surface_status"], "PASS")
+        self.assertEqual(result["lifecycle_status"], "PASS")
+        self.assertEqual(result["cleanup_status"], "PASS")
+
+    def test_device_log_rejects_incomplete_cycle_count(self):
+        output = self.success_log().replace("cycles=40 simple=10", "cycles=39 simple=10")
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["lifecycle_status"], "FAIL")
+
+    def test_device_log_rejects_missing_active_destroy_case(self):
+        output = self.success_log().replace("active_destroy=10", "active_destroy=9")
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["lifecycle_status"], "FAIL")
+
+    def test_device_log_rejects_stale_handle_regression(self):
+        output = self.success_log().replace("stale_checks=395", "stale_checks=390")
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["lifecycle_status"], "FAIL")
+
+    def test_device_log_rejects_cleanup_leak(self):
+        output = self.success_log().replace("active_surface=0 cleanup_rc=0", "active_surface=1 cleanup_rc=-5")
+        result = ha.parse_device_output(output)
+        self.assertEqual(result["cleanup_status"], "FAIL")
+
+    def test_memory_snapshot_parser(self):
+        output = (
+            "THEME HEAP internal_free=124103 internal_min=81352 internal_largest=39936 "
+            "internal_alloc_blocks=348 psram_free=14662620 psram_min=12603160 "
+            "psram_largest=14417920 psram_alloc_blocks=131"
+        )
+        heap = ha.parse_heap_snapshot(output)
+        self.assertEqual(heap["internal_free"], 124103)
+        self.assertEqual(heap["psram_free"], 14662620)
+        self.assertEqual(heap["internal_alloc_blocks"], 348)
+        self.assertEqual(heap["psram_alloc_blocks"], 131)
+
+    def test_report_keeps_missing_memory_as_pending(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            metadata = {
+                "created_utc": "2026-12-06T00:00:00+00:00",
+                "build_status": "PASS",
+                "package_sha256": "test",
+                "device": {
+                    "deploy_status": "PASS",
+                    "install_status": "PASS",
+                    "start_status": "PASS",
+                    "surface_status": "PASS",
+                    "lifecycle_status": "PASS",
+                    "cleanup_status": "PASS",
+                },
+                "memory": {"before": {}, "after": {}, "review": "PENDING"},
+            }
+            ha.write_report(root, metadata)
+            report = (root / "ACCEPTANCE-REPORT.md").read_text(encoding="utf-8")
+            self.assertIn("NOT YET ACCEPTED", report)
+            self.assertIn("| memory_recovery | PENDING/FAIL |", report)
+
+    def test_report_requires_all_heap_metrics_even_when_marked_pass(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            snapshot = {key: 100 for key in ha.MEMORY_FIELDS}
+            metadata = {
+                "created_utc": "2026-12-06T00:00:00+00:00",
+                "build_status": "PASS",
+                "package_sha256": "test",
+                "device": {
+                    "deploy_status": "PASS",
+                    "install_status": "PASS",
+                    "start_status": "PASS",
+                    "surface_status": "PASS",
+                    "lifecycle_status": "PASS",
+                    "cleanup_status": "PASS",
+                },
+                "memory": {
+                    "before": snapshot,
+                    "after": {key: value - 1 for key, value in snapshot.items()},
+                    "review": "PASS",
+                },
+            }
+            ha.write_report(root, metadata)
+            report = (root / "ACCEPTANCE-REPORT.md").read_text(encoding="utf-8")
+            self.assertIn("-1", report)
+            self.assertIn("Overall:** PASS", report)
+
+
+if __name__ == "__main__":
+    unittest.main()
