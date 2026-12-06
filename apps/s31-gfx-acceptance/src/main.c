@@ -52,7 +52,7 @@ static int32_t verify_committed_pixels(void)
     if (!s_guest_pixels)
         return ASTER_ESTATE;
     if (s_guest_pixels[0] != 0x001fu ||
-        s_guest_pixels[TEST_WIDTH + 1u] != 0x07e0u)
+        s_guest_pixels[12u * TEST_WIDTH + 12u] != 0x07e0u)
         return ASTER_EIO;
     return ASTER_OK;
 }
@@ -70,7 +70,7 @@ static int32_t run_max_batch_preflight(void)
     /* 1 CLEAR + 255 RECT = 256 commands. */
     aster_ge_clear(&s_ge, 0x001fu);
     for (uint32_t i = 0; i < TEST_RING_COMMANDS - 1u; ++i)
-        aster_ge_rect(&s_ge, (int32_t)(i + 1u), 1, 1, 1, 0x07e0u);
+        aster_ge_rect(&s_ge, (int32_t)(12u + i), 12, 1, 1, 0x07e0u);
 
     rc = aster_ge_error(&s_ge);
     if (rc < 0) {
