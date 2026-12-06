@@ -109,8 +109,8 @@ def capture_memory(port: str) -> dict:
                 if echo >= 0 and "aster:~$" in reply[echo + len(command):]:
                     # The UI-owner snapshot is queued asynchronously and may
                     # arrive after the shell has already printed its prompt.
-                    quiet_deadline = time.monotonic() + 0.4
-                    hard_deadline = time.monotonic() + 2.0
+                    quiet_deadline = time.monotonic() + 1.0
+                    hard_deadline = time.monotonic() + 3.0
                     while time.monotonic() < hard_deadline:
                         chunk = connection.read(4096)
                         if chunk:
@@ -241,6 +241,8 @@ def write_report(run_dir: Path, metadata: dict) -> None:
 {chr(10).join(memory_rows)}
 
 - Memory review: {memory.get('review', 'PENDING')}
+- Before snapshot note: {memory.get('before_error', '—')}
+- After snapshot note: {memory.get('after_error', '—')}
 - Snapshot source: aster ui mem (UI-owner snapshot)
 - Missing snapshots remain NOT_CAPTURED; do not infer a pass from APP completion.
 
