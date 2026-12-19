@@ -81,8 +81,6 @@ typedef struct {
 } aster_img_cover_render_args_t;
 
 
-
-
 /* Identify format + dimensions WITHOUT decoding (header read only).
  * out_w/out_h carry the firmware's fit estimate against the panel (what a
  * render at full display size would produce), so the app can size its
