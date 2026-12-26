@@ -8,7 +8,7 @@
  * firmware regardless of file or source-raster size (a 4K photo previews in
  * a few hundred KB of PSRAM).
  *
- * Both calls BLOCK the app worker for the decode duration (a large PNG is
+ * V1/V2 calls BLOCK the app worker for the decode duration (a large PNG is
  * seconds on this class of SoC), so drive them from an event (tap / swipe),
  * not from every frame.
  */
@@ -80,6 +80,17 @@ typedef struct {
     uint32_t result_flags, reserved2;
 } aster_img_cover_render_args_t;
 
+/* Optional V3 async JPEG cover, same 64-byte struct and existing import.
+ * reserved = nonzero caller token; reserved2 = operation.
+ * START resolves/copies the path and returns EAGAIN if accepted, EBUSY
+ * if the single slot is occupied. POLL returns EAGAIN until completion;
+ * only a successful POLL copies pixels. CANCEL requires only token/op.
+ * No guest pointer survives an import. Old firmware rejects V3.
+ * Other formats and V1/V2 keep their existing synchronous behavior. */
+#define ASTER_IMG_COVER_ASYNC_VERSION 3u
+#define ASTER_IMG_COVER_START 1u
+#define ASTER_IMG_COVER_POLL 2u
+#define ASTER_IMG_COVER_CANCEL 3u
 
 /* Identify format + dimensions WITHOUT decoding (header read only).
  * out_w/out_h carry the firmware's fit estimate against the panel (what a
